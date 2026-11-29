@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: f6e610b4ba23055c5c656d52e957fcd1c7ad3c8c
+          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           mkdir -p "$XDG_CONFIG_HOME/fcitx5/conf"
           config="$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
           xvfb-run -a -s '-screen 0 1440x1000x24' bash -euo pipefail -c '
-            binary="settings-ui/src-tauri/target/release/wowtype-settings-ui"
+            binary="target/release/wowtype-settings-ui"
             printf "CandidateLayout=Horizontal\\nPageSize=7\\nSettingsTheme=Light\\nSettingsAccent=Green\\n" > "$1"
             "$binary" & app=$!
             for i in $(seq 1 60); do wid=$(xdotool search --onlyvisible --name "WowType" 2>/dev/null | tail -1 || true); [ -n "$wid" ] && break; sleep .5; done
@@ -66,13 +66,19 @@ jobs:
           name: shared-settings-linux-stage
           path: artifacts/linux
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: shared-settings-cargo-lock
+          path: Cargo.lock
+          retention-days: 14
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: f6e610b4ba23055c5c656d52e957fcd1c7ad3c8c
+          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
@@ -92,7 +98,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: f6e610b4ba23055c5c656d52e957fcd1c7ad3c8c
+          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
