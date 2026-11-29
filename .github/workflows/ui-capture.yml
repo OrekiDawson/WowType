@@ -76,14 +76,17 @@ jobs:
           for theme in light dark; do
             if [ "$theme" = dark ]; then mode=Dark; else mode=Light; fi
             printf 'SettingsTheme=%s\nSettingsAccent=Green\n' "$mode" > "$HOME/Library/Application Support/WowType/wowtype.conf"
-            for page in general input emoji voice translate words; do
-              open -n dist/macos/WowType.app --args --settings "$page"
-              sleep 3
-              osascript -e 'tell application "System Events" to tell process "WowType" to set size of front window to {900, 680}'
-              sleep 1
-              window_id=$(osascript -e 'tell application "System Events" to tell process "WowType" to get id of front window')
-              screencapture -x -l "$window_id" "screenshots/macos/macos-$theme-$page.png"
-              pkill -x WowType || true
+            for width in 900 620; do
+              for page in general input emoji voice translate words stats; do
+                open -n dist/macos/WowType.app --args --settings "$page"
+                sleep 3
+                osascript -e "tell application \"System Events\" to tell process \"WowType\" to set size of front window to {$width, 680}"
+                sleep 1
+                window_id=$(swift -e 'import CoreGraphics; let a = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)! as NSArray; for case let w as NSDictionary in a { if w[kCGWindowOwnerName as String] as? String == "WowType", let n = w[kCGWindowNumber as String] { print(n); break } }' | head -1)
+                [ -n "$window_id" ] || { echo "macOS 设置窗口未找到: $page"; exit 1; }
+                screencapture -x -l "$window_id" "screenshots/macos/macos-$theme-$page-$width.png"
+                pkill -x WowType || true
+              done
             done
           done
       - uses: actions/upload-artifact@v4
@@ -119,17 +122,19 @@ jobs:
           foreach ($theme in @('light','dark')) {
             $mode = if ($theme -eq 'dark') { 'Dark' } else { 'Light' }
             "SettingsTheme=$mode`nSettingsAccent=Green" | Set-Content "$env:LOCALAPPDATA/WowType/wowtype.conf" -Encoding ascii
+            foreach ($width in @(900,620)) {
             foreach ($page in @('常规','候选','输入','模糊音','标点与表情','跨设备','语音','翻译','自定义词','统计')) {
               $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -ArgumentList '--page', $page -PassThru
               for ($i=0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
               Start-Sleep -Seconds 2
-              [Win32]::SetWindowPos($p.MainWindowHandle,[IntPtr]::Zero,40,40,900,680,0x0004) | Out-Null
+              [Win32]::SetWindowPos($p.MainWindowHandle,[IntPtr]::Zero,40,40,$width,680,0x0004) | Out-Null
               Start-Sleep -Milliseconds 500
               $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
               if ($g.Right -le $g.Left) { throw "Windows 设置窗口未启动: $page" }
               $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
               $stem = @{ '常规'='general'; '候选'='candidate'; '输入'='input'; '模糊音'='fuzzy'; '标点与表情'='emoji-punctuation'; '跨设备'='sync'; '语音'='voice'; '翻译'='translation'; '自定义词'='custom-words'; '统计'='stats' }[$page]
-              $b.Save("screenshots/windows/windows-$theme-$stem.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
+              $b.Save("screenshots/windows/windows-$theme-$stem-$width.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
+            }
             }
           }
       - uses: actions/upload-artifact@v4
