@@ -1,0 +1,137 @@
+name: 临时跨平台设置界面截图
+on:
+  push:
+    branches: [test/ui-screenshot-capture]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: 20c6681
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装真实 GTK/libadwaita 图形环境
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool
+          python -m pip install --user mss
+      - name: 启动实际设置程序并截取全部页面、主题与窗口宽度
+        run: |
+          mkdir -p screenshots/linux
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_CACHE_HOME="$RUNNER_TEMP/cache"
+          mkdir -p "$XDG_CONFIG_HOME/fcitx5/conf" "$XDG_CACHE_HOME"
+          export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"
+          export SCREENSHOT_DIR="$GITHUB_WORKSPACE/screenshots/linux"
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
+            set -euo pipefail
+            for theme in Light Dark; do
+              printf "[General]\nSettingsTheme=%s\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
+              for width in 1100 620; do
+                for page in general input emoji voice translate words stats update; do
+                  python settings/wowtype-config --page "$page" & app=$!
+                  for i in $(seq 1 40); do
+                    wid=$(xdotool search --onlyvisible --name "WowType 设置" 2>/dev/null | tail -1 || true)
+                    [ -n "$wid" ] && break
+                    sleep .25
+                  done
+                  [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
+                  xdotool windowsize "$wid" "$width" 760
+                  sleep 1
+                  PAGE="$page" THEME="$theme" WIDTH="$width" python - <<"PY"
+import os, mss
+from PIL import Image
+with mss.mss() as s:
+    image=Image.frombytes("RGB", s.grab(s.monitors[0]).size, s.grab(s.monitors[0]).rgb)
+    # Xvfb runner has only this app; save the real display output without mock rendering.
+    image.save(os.path.join(os.environ["SCREENSHOT_DIR"], f"linux-{os.environ[\"THEME\"].lower()}-{os.environ[\"PAGE\"]}-{os.environ[\"WIDTH\"]}.png"), optimize=True)
+PY
+                  kill "$app"; wait "$app" || true
+                  unset wid
+                done
+              done
+            done
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-ui-linux
+          path: screenshots/linux
+          retention-days: 14
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: 20c6681
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          path: source
+          ref: 20c6681
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 构建实际 macOS SwiftUI 设置程序
+        run: |
+          scripts/make-data.sh "" dist/data
+          scripts/make-wubi.sh "" dist/data
+          macos/build.sh dist/data dist/macos
+      - name: 运行浅色和深色 SwiftUI 设置页并截图
+        run: |
+          mkdir -p screenshots/macos
+          for theme in light dark; do
+            if [ "$theme" = dark ]; then defaults write -g AppleInterfaceStyle -string Dark; else defaults delete -g AppleInterfaceStyle 2>/dev/null || true; fi
+            for page in general input emoji voice translate words; do
+              open -n dist/macos/WowType.app --args --settings "$page"
+              sleep 3
+              screencapture -x "screenshots/macos/macos-$theme-$page.png"
+              pkill -x WowType || true
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-ui-macos
+          path: screenshots/macos
+          retention-days: 14
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: 20c6681
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 构建实际 Windows 设置程序
+        shell: pwsh
+        run: |
+          cargo build --release --locked -p wowtype-core --target-dir target/windows
+          cmake -S windows -B build/windows -A x64 -DWOWTYPE_CORE_LIB="$(Resolve-Path target/windows/release/wowtype_core.lib)"
+          cmake --build build/windows --config Release --target wowtype-settings
+      - name: 启动 Windows 设置程序并截取真实窗口
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public class Win32 { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); public struct RECT { public int Left,Top,Right,Bottom; } }
+          '@
+          New-Item screenshots/windows -ItemType Directory -Force | Out-Null
+          foreach ($theme in @('light','dark')) {
+            if ($theme -eq 'dark') { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0 -ErrorAction SilentlyContinue } else { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 1 -ErrorAction SilentlyContinue }
+            $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -PassThru
+            Start-Sleep -Seconds 3
+            $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
+            $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
+            $b.Save("screenshots/windows/windows-$theme-general.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-ui-windows
+          path: screenshots/windows
+          retention-days: 14
