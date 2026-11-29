@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: bf9a6b9284b1c001699bf9a954cf89e7fc5bb68e
+          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -33,7 +33,7 @@ jobs:
               printf "SettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
               for width in 1100 620; do
                 for page in general input emoji voice translate words stats update; do
-                  /usr/bin/python3 -c "$(printf %s aW1wb3J0IGltcG9ydGxpYi5tYWNoaW5lcnksaW1wb3J0bGliLnV0aWwsc3lzOyBwPSJzZXR0aW5ncy93b3d0eXBlLWNvbmZpZyI7IGw9aW1wb3J0bGliLm1hY2hpbmVyeS5Tb3VyY2VGaWxlTG9hZGVyKCJ3b3d0eXBlX2NhcHR1cmVfdWkiLHApOyBzPWltcG9ydGxpYi51dGlsLnNwZWNfZnJvbV9sb2FkZXIobC5uYW1lLGwpOyBtPWltcG9ydGxpYi51dGlsLm1vZHVsZV9mcm9tX3NwZWMocyk7IGwuZXhlY19tb2R1bGUobSk7IHBhZ2U9c3lzLmFyZ3ZbMV07IG0uQVBQX0lEPSJpby5naXRodWIuR2xvcmlkdXN0Lldvd1R5cGUuQ2FwdHVyZS4iK3BhZ2U7IENhcHR1cmVBcHA9dHlwZSgiQ2FwdHVyZUFwcCIsKG0uU2V0dGluZ3NBcHAsKSx7ImRvX2FjdGl2YXRlIjpsYW1iZGEgc2VsZjptLlNldHRpbmdzV2luZG93KHNlbGYscGFnZSkucHJlc2VudCgpfSk7IHN5cy5leGl0KENhcHR1cmVBcHAoKS5ydW4oW3BdKSk= | base64 -d)" "$page" & app=$!
+                  /usr/bin/python3 -c "$(printf %s aW1wb3J0IGltcG9ydGxpYi5tYWNoaW5lcnksaW1wb3J0bGliLnV0aWwsc3lzOyBwPSJzZXR0aW5ncy93b3d0eXBlLWNvbmZpZyI7IGw9aW1wb3J0bGliLm1hY2hpbmVyeS5Tb3VyY2VGaWxlTG9hZGVyKCJ3b3d0eXBlX2NhcHR1cmVfdWkiLHApOyBzPWltcG9ydGxpYi51dGlsLnNwZWNfZnJvbV9sb2FkZXIobC5uYW1lLGwpOyBtPWltcG9ydGxpYi51dGlsLm1vZHVsZV9mcm9tX3NwZWMocyk7IGwuZXhlY19tb2R1bGUobSk7IHBhZ2U9c3lzLmFyZ3ZbMV07IG0uQVBQX0lEPSJpby5naXRodWIuR2xvcmlkdXN0Lldvd1R5cGUuQ2FwdHVyZS4iK3BhZ2U7IENhcHR1cmVBcHA9dHlwZSgiQ2FwdHVyZUFwcCIsKG0uU2V0dGluZ3NBcHAsKSx7ImRvX2FjdGl2YXRlIjpsYW1iZGEgc2VsZjooc2V0YXR0cihzZWxmLCJjYXB0dXJlX3dpbmRvdyIsbS5TZXR0aW5nc1dpbmRvdyhzZWxmKSksc2VsZi5jYXB0dXJlX3dpbmRvdy5zaG93X3BhZ2UocGFnZSkscHJpbnQoIkNBUFRVUkUiLHBhZ2Usc2VsZi5jYXB0dXJlX3dpbmRvdy5zdGFjay5nZXRfdmlzaWJsZV9jaGlsZF9uYW1lKCksc2VsZi5jYXB0dXJlX3dpbmRvdy5nZXRfdGl0bGUoKSxmbHVzaD1UcnVlKSxzZWxmLmNhcHR1cmVfd2luZG93LnByZXNlbnQoKSlbLTFdfSk7IHN5cy5leGl0KENhcHR1cmVBcHAoKS5ydW4oW3BdKSk= | base64 -d)" "$page" & app=$!
                   for i in $(seq 1 40); do
                     wid=$(xdotool search --onlyvisible --name "WowType 设置" 2>/dev/null | tail -1 || true)
                     [ -n "$wid" ] && break
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: bf9a6b9284b1c001699bf9a954cf89e7fc5bb68e
+          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 macOS SwiftUI 设置程序
         run: |
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: bf9a6b9284b1c001699bf9a954cf89e7fc5bb68e
+          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 Windows 设置程序
         shell: pwsh
