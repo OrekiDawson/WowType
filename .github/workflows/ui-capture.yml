@@ -11,8 +11,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fffe3748b3e59fcd55cfd9e64827eb6ed20d7473
+          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -21,7 +22,7 @@ jobs:
       - name: Install desktop build and display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xdotool imagemagick
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xdotool imagemagick x11-utils
       - name: Build the shared frontend and Linux application
         run: |
           cd settings-ui
@@ -45,7 +46,7 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
       - name: Launch the real app, verify config write, capture light and dark
         run: |
           mkdir -p artifacts/linux
@@ -100,8 +101,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fffe3748b3e59fcd55cfd9e64827eb6ed20d7473
+          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -131,15 +133,16 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
   macos:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fffe3748b3e59fcd55cfd9e64827eb6ed20d7473
+          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -168,4 +171,4 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release
+          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
