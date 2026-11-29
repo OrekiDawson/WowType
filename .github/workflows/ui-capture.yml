@@ -42,7 +42,7 @@ jobs:
                   [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
                   xdotool windowsize "$wid" "$width" 760
                   sleep 1
-                  PAGE="$page" THEME="$theme" WIDTH="$width" /usr/bin/python3 -c 'import os,mss; from PIL import Image; s=mss.mss(); shot=s.grab(s.monitors[0]); Image.frombytes("RGB",shot.size,shot.rgb).save(os.path.join(os.environ["SCREENSHOT_DIR"],"linux-{}-{}-{}.png".format(os.environ["THEME"].lower(),os.environ["PAGE"],os.environ["WIDTH"])),optimize=True)'
+                  WID="$wid" PAGE="$page" THEME="$theme" WIDTH="$width" /usr/bin/python3 -c "$(printf %s aW1wb3J0IG9zLG1zcyxzdWJwcm9jZXNzOyBmcm9tIFBJTCBpbXBvcnQgSW1hZ2U7IGc9c3VicHJvY2Vzcy5jaGVja19vdXRwdXQoWyJ4ZG90b29sIiwiZ2V0d2luZG93Z2VvbWV0cnkiLCItLXNoZWxsIixvcy5lbnZpcm9uWyJXSUQiXV0sdGV4dD1UcnVlKTsgZD1kaWN0KHguc3BsaXQoIj0iLDEpIGZvciB4IGluIGcuc3BsaXRsaW5lcygpIGlmICI9IiBpbiB4KTsgYm94PXsibGVmdCI6aW50KGRbIlgiXSksInRvcCI6aW50KGRbIlkiXSksIndpZHRoIjppbnQoZFsiV0lEVEgiXSksImhlaWdodCI6aW50KGRbIkhFSUdIVCJdKX07IHM9bXNzLm1zcygpOyBzaG90PXMuZ3JhYihib3gpOyBJbWFnZS5mcm9tYnl0ZXMoIlJHQiIsc2hvdC5zaXplLHNob3QucmdiKS5zYXZlKG9zLnBhdGguam9pbihvcy5lbnZpcm9uWyJTQ1JFRU5TSE9UX0RJUiJdLCJsaW51eC17fS17fS17fS5wbmciLmZvcm1hdChvcy5lbnZpcm9uWyJUSEVNRSJdLmxvd2VyKCksb3MuZW52aXJvblsiUEFHRSJdLG9zLmVudmlyb25bIldJRFRIIl0pKSxvcHRpbWl6ZT1UcnVlKQ== | base64 -d)"
                   kill "$app"; wait "$app" || true
                   unset wid
                 done
