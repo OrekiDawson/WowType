@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fc0bcfa2580b64dde151cee613c4af67fb859646
+          ref: 26d7adb611c07f04b92ac12d668d15670b61e128
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fc0bcfa2580b64dde151cee613c4af67fb859646
+          ref: 26d7adb611c07f04b92ac12d668d15670b61e128
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -146,7 +146,9 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class WowWindow {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
           }
           '@
@@ -165,9 +167,13 @@ jobs:
             [WowWindow]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 20, 20, 900, 680, 0x0040) | Out-Null
             [WowWindow]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
             Start-Sleep -Seconds 10
-            $bitmap = [System.Drawing.Bitmap]::new(900, 680)
+            $rect = [WowWindow+RECT]::new()
+            [WowWindow]::GetWindowRect($process.MainWindowHandle, [ref]$rect) | Out-Null
+            $width = $rect.Right - $rect.Left
+            $height = $rect.Bottom - $rect.Top
+            $bitmap = [System.Drawing.Bitmap]::new($width, $height)
             $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            $graphics.CopyFromScreen(20, 20, 0, 0, $bitmap.Size)
+            $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
             $bitmap.Save($destination, [System.Drawing.Imaging.ImageFormat]::Png)
             $graphics.Dispose(); $bitmap.Dispose()
             $process.Kill(); $process.WaitForExit()
@@ -186,7 +192,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: fc0bcfa2580b64dde151cee613c4af67fb859646
+          ref: 26d7adb611c07f04b92ac12d668d15670b61e128
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -227,7 +233,7 @@ jobs:
             theme="$1"
             destination="$2"
             printf "CandidateLayout=Horizontal\nPageSize=7\nSettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$config"
-            target/release/wowtype-settings-ui &
+            target/release/wowtype-settings-ui > "$RUNNER_TEMP/wowtype-macos-app.log" 2>&1 &
             app=$!
             window_id=""
             for i in $(seq 1 60); do
@@ -235,7 +241,25 @@ jobs:
               [ -n "$window_id" ] && break
               sleep .5
             done
-            [ -n "$window_id" ] || { echo "Could not find the WowType window ID through System Events"; kill "$app" || true; return 1; }
+            if [ -z "$window_id" ]; then
+              echo "System Events did not return a window ID; checking the on-screen CGWindow list."
+              window_id=$(swift - "$app" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let target = pid_t(CommandLine.arguments.last!)!
+          if let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] {
+              for window in windows {
+                  if let owner = window[kCGWindowOwnerPID as String] as? pid_t, owner == target,
+                     let number = window[kCGWindowNumber as String] {
+                      print(number)
+                      break
+                  }
+              }
+          }
+          SWIFT
+              )
+            fi
+            [ -n "$window_id" ] || { echo "No on-screen WowType window was found."; ps -p "$app" -o pid,command || true; cat "$RUNNER_TEMP/wowtype-macos-app.log"; kill "$app" || true; return 1; }
             sleep 10
             screencapture -l "$window_id" -x "$destination"
             kill "$app"
