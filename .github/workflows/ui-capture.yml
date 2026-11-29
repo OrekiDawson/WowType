@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
+          ref: 2e0b0927aefac05ad641a54d78a9ac0e073742d1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -61,14 +61,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
+          ref: 2e0b0927aefac05ad641a54d78a9ac0e073742d1
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 macOS SwiftUI 设置程序
         run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add aarch64-apple-darwin
           scripts/make-data.sh "" dist/data
           scripts/make-wubi.sh "" dist/data
-          macos/build.sh dist/data dist/macos
+          WOWTYPE_MACOS_ARCHS=arm64 macos/build.sh dist/data dist/macos
       - name: 运行浅色和深色 SwiftUI 设置页并截图
         run: |
           mkdir -p screenshots/macos
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2c203f4ae0cc1f615ff8a20f4cbf1101c5f26c53
+          ref: 2e0b0927aefac05ad641a54d78a9ac0e073742d1
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 Windows 设置程序
         shell: pwsh
