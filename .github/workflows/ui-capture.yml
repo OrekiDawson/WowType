@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
+          ref: fcd89eb60d4e3e625b08a031612c8c4163da8716
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -50,13 +50,17 @@ jobs:
       - name: Launch the real app, verify config write, capture light and dark
         run: |
           mkdir -p artifacts/linux
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/wowtype-config"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/wowtype-config" XDG_DATA_HOME="$RUNNER_TEMP/wowtype-data"
           mkdir -p "$XDG_CONFIG_HOME/fcitx5/conf"
           config="$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
           export NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
           xvfb-run -a -s '-screen 0 1440x1000x24' bash -euo pipefail -c '
             binary="target/release/wowtype-settings-ui"
-            printf "CandidateLayout=Horizontal\\nPageSize=7\\nSettingsTheme=Light\\nSettingsAccent=Green\\n" > "$1"
+            printf "CandidateLayout=Horizontal\\nPageSize=7\\nSettingsTheme=Light\\nSettingsAccent=Green\\nTypingStats=True\\n" > "$1"
+            data="$XDG_DATA_HOME/wowtype"
+            mkdir -p "$data"
+            printf "mail\\thello@example.com\\n" > "$data/custom.tsv"
+            printf "{\\"cleared\\":0,\\"days\\":{\\"2026-11-29\\":{\\"chars\\":85,\\"activeMs\\":720000}}}\\n" > "$data/stats.json"
             "$binary" & app=$!
             for i in $(seq 1 60); do wid=$(xdotool search --onlyvisible --name "WowType" 2>/dev/null | tail -1 || true); [ -n "$wid" ] && break; sleep .5; done
             [ -n "${wid:-}" ] || { echo "Shared settings window did not appear"; exit 1; }
@@ -67,6 +71,14 @@ jobs:
             xdotool getwindowgeometry --shell "$wid"
             import -window root artifacts/linux/shared-light-root.png
             import -window "$wid" artifacts/linux/shared-light-900.png
+            xdotool mousemove --window "$wid" 80 293 click 1
+            sleep .5
+            import -window "$wid" artifacts/linux/custom-words-light-900.png
+            xdotool mousemove --window "$wid" 80 334 click 1
+            sleep .5
+            import -window "$wid" artifacts/linux/input-stats-light-900.png
+            xdotool mousemove --window "$wid" 80 126 click 1
+            sleep .5
             xdotool mousemove --window "$wid" 770 260 click 1
             sleep .4
             xdotool key End Return
@@ -101,7 +113,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
+          ref: fcd89eb60d4e3e625b08a031612c8c4163da8716
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -188,7 +200,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
+          ref: fcd89eb60d4e3e625b08a031612c8c4163da8716
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
