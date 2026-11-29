@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool fonts-noto-cjk
           python -m pip install --user mss pillow
-      - name: 启动实际设置程序并截取全部页面、主题与窗口宽度
+      - name: 启动真实设置程序并按统一尺寸截取全部页面与主题
         run: |
           mkdir -p screenshots/linux
           export XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_CACHE_HOME="$RUNNER_TEMP/cache"
@@ -31,7 +31,7 @@ jobs:
             set -euo pipefail
             for theme in Light Dark; do
               printf "SettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
-              for width in 1100 620; do
+              for width in 900 620; do
                 for page in general input emoji voice translate words stats update; do
                   /usr/bin/python3 -c "$(printf %s aW1wb3J0IGltcG9ydGxpYi5tYWNoaW5lcnksaW1wb3J0bGliLnV0aWwsc3lzOyBwPSJzZXR0aW5ncy93b3d0eXBlLWNvbmZpZyI7IGw9aW1wb3J0bGliLm1hY2hpbmVyeS5Tb3VyY2VGaWxlTG9hZGVyKCJ3b3d0eXBlX2NhcHR1cmVfdWkiLHApOyBzPWltcG9ydGxpYi51dGlsLnNwZWNfZnJvbV9sb2FkZXIobC5uYW1lLGwpOyBtPWltcG9ydGxpYi51dGlsLm1vZHVsZV9mcm9tX3NwZWMocyk7IGwuZXhlY19tb2R1bGUobSk7IHBhZ2U9c3lzLmFyZ3ZbMV07IG0uQVBQX0lEPSJpby5naXRodWIuR2xvcmlkdXN0Lldvd1R5cGUuQ2FwdHVyZS4iK3BhZ2U7IENhcHR1cmVBcHA9dHlwZSgiQ2FwdHVyZUFwcCIsKG0uU2V0dGluZ3NBcHAsKSx7ImRvX2FjdGl2YXRlIjpsYW1iZGEgc2VsZjooc2V0YXR0cihzZWxmLCJjYXB0dXJlX3dpbmRvdyIsbS5TZXR0aW5nc1dpbmRvdyhzZWxmKSksc2VsZi5jYXB0dXJlX3dpbmRvdy5zaG93X3BhZ2UocGFnZSkscHJpbnQoIkNBUFRVUkUiLHBhZ2Usc2VsZi5jYXB0dXJlX3dpbmRvdy5zdGFjay5nZXRfdmlzaWJsZV9jaGlsZF9uYW1lKCksc2VsZi5jYXB0dXJlX3dpbmRvdy5nZXRfdGl0bGUoKSxmbHVzaD1UcnVlKSxzZWxmLmNhcHR1cmVfd2luZG93LnByZXNlbnQoKSlbLTFdfSk7IHN5cy5leGl0KENhcHR1cmVBcHAoKS5ydW4oW3BdKSk= | base64 -d)" "$page" & app=$!
                   for i in $(seq 1 40); do
@@ -40,7 +40,7 @@ jobs:
                     sleep .25
                   done
                   [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
-                  xdotool windowsize "$wid" "$width" 760
+                  xdotool windowsize "$wid" "$width" 680
                   sleep 1
                   WID="$wid" PAGE="$page" THEME="$theme" WIDTH="$width" python -c "$(printf %s aW1wb3J0IG9zLG1zcyxzdWJwcm9jZXNzOyBmcm9tIFBJTCBpbXBvcnQgSW1hZ2U7IGc9c3VicHJvY2Vzcy5jaGVja19vdXRwdXQoWyJ4ZG90b29sIiwiZ2V0d2luZG93Z2VvbWV0cnkiLCItLXNoZWxsIixvcy5lbnZpcm9uWyJXSUQiXV0sdGV4dD1UcnVlKTsgZD1kaWN0KHguc3BsaXQoIj0iLDEpIGZvciB4IGluIGcuc3BsaXRsaW5lcygpIGlmICI9IiBpbiB4KTsgYm94PXsibGVmdCI6aW50KGRbIlgiXSksInRvcCI6aW50KGRbIlkiXSksIndpZHRoIjppbnQoZFsiV0lEVEgiXSksImhlaWdodCI6aW50KGRbIkhFSUdIVCJdKX07IHM9bXNzLm1zcygpOyBzaG90PXMuZ3JhYihib3gpOyBJbWFnZS5mcm9tYnl0ZXMoIlJHQiIsc2hvdC5zaXplLHNob3QucmdiKS5zYXZlKG9zLnBhdGguam9pbihvcy5lbnZpcm9uWyJTQ1JFRU5TSE9UX0RJUiJdLCJsaW51eC17fS17fS17fS5wbmciLmZvcm1hdChvcy5lbnZpcm9uWyJUSEVNRSJdLmxvd2VyKCksb3MuZW52aXJvblsiUEFHRSJdLG9zLmVudmlyb25bIldJRFRIIl0pKSxvcHRpbWl6ZT1UcnVlKQ== | base64 -d)"
                   kill "$app"; wait "$app" || true
@@ -72,12 +72,17 @@ jobs:
       - name: 运行浅色和深色 SwiftUI 设置页并截图
         run: |
           mkdir -p screenshots/macos
+          mkdir -p "$HOME/Library/Application Support/WowType"
           for theme in light dark; do
-            if [ "$theme" = dark ]; then defaults write -g AppleInterfaceStyle -string Dark; else defaults delete -g AppleInterfaceStyle 2>/dev/null || true; fi
+            if [ "$theme" = dark ]; then mode=Dark; else mode=Light; fi
+            printf 'SettingsTheme=%s\nSettingsAccent=Green\n' "$mode" > "$HOME/Library/Application Support/WowType/wowtype.conf"
             for page in general input emoji voice translate words; do
               open -n dist/macos/WowType.app --args --settings "$page"
               sleep 3
-              screencapture -x "screenshots/macos/macos-$theme-$page.png"
+              osascript -e 'tell application "System Events" to tell process "WowType" to set size of front window to {900, 680}'
+              sleep 1
+              window_id=$(osascript -e 'tell application "System Events" to tell process "WowType" to get id of front window')
+              screencapture -x -l "$window_id" "screenshots/macos/macos-$theme-$page.png"
               pkill -x WowType || true
             done
           done
@@ -107,19 +112,23 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           Add-Type @'
           using System; using System.Runtime.InteropServices;
-          public class Win32 { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); public struct RECT { public int Left,Top,Right,Bottom; } }
+          public class Win32 { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); public struct RECT { public int Left,Top,Right,Bottom; } }
           '@
           New-Item screenshots/windows -ItemType Directory -Force | Out-Null
+          New-Item "$env:LOCALAPPDATA/WowType" -ItemType Directory -Force | Out-Null
           foreach ($theme in @('light','dark')) {
-            if ($theme -eq 'dark') { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0 -ErrorAction SilentlyContinue } else { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 1 -ErrorAction SilentlyContinue }
-            foreach ($page in @('常规','候选','翻译','自定义词','统计')) {
+            $mode = if ($theme -eq 'dark') { 'Dark' } else { 'Light' }
+            "SettingsTheme=$mode`nSettingsAccent=Green" | Set-Content "$env:LOCALAPPDATA/WowType/wowtype.conf" -Encoding ascii
+            foreach ($page in @('常规','候选','输入','模糊音','标点与表情','跨设备','语音','翻译','自定义词','统计')) {
               $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -ArgumentList '--page', $page -PassThru
               for ($i=0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
               Start-Sleep -Seconds 2
+              [Win32]::SetWindowPos($p.MainWindowHandle,[IntPtr]::Zero,40,40,900,680,0x0004) | Out-Null
+              Start-Sleep -Milliseconds 500
               $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
               if ($g.Right -le $g.Left) { throw "Windows 设置窗口未启动: $page" }
               $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
-              $stem = @{ '常规'='general'; '候选'='input'; '翻译'='translation'; '自定义词'='custom-words'; '统计'='stats' }[$page]
+              $stem = @{ '常规'='general'; '候选'='candidate'; '输入'='input'; '模糊音'='fuzzy'; '标点与表情'='emoji-punctuation'; '跨设备'='sync'; '语音'='voice'; '翻译'='translation'; '自定义词'='custom-words'; '统计'='stats' }[$page]
               $b.Save("screenshots/windows/windows-$theme-$stem.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
             }
           }
