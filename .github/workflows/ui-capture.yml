@@ -42,14 +42,7 @@ jobs:
                   [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
                   xdotool windowsize "$wid" "$width" 760
                   sleep 1
-                  PAGE="$page" THEME="$theme" WIDTH="$width" python - <<"PY"
-import os, mss
-from PIL import Image
-with mss.mss() as s:
-    image=Image.frombytes("RGB", s.grab(s.monitors[0]).size, s.grab(s.monitors[0]).rgb)
-    # Xvfb runner has only this app; save the real display output without mock rendering.
-    image.save(os.path.join(os.environ["SCREENSHOT_DIR"], f"linux-{os.environ[\"THEME\"].lower()}-{os.environ[\"PAGE\"]}-{os.environ[\"WIDTH\"]}.png"), optimize=True)
-PY
+                  PAGE="$page" THEME="$theme" WIDTH="$width" python -c 'import os,mss; from PIL import Image; s=mss.mss(); shot=s.grab(s.monitors[0]); Image.frombytes("RGB",shot.size,shot.rgb).save(os.path.join(os.environ["SCREENSHOT_DIR"],"linux-{}-{}-{}.png".format(os.environ["THEME"].lower(),os.environ["PAGE"],os.environ["WIDTH"])),optimize=True)'
                   kill "$app"; wait "$app" || true
                   unset wid
                 done
