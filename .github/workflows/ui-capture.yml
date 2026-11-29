@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: a1ea7d52a32d6b6fa6de89f6addd3c6f94990c11
+          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: a1ea7d52a32d6b6fa6de89f6addd3c6f94990c11
+          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -200,7 +200,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: a1ea7d52a32d6b6fa6de89f6addd3c6f94990c11
+          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
