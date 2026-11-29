@@ -1,4 +1,4 @@
-name: 临时跨平台设置界面截图
+name: Shared settings UI stage check
 on:
   push:
     branches: [test/ui-screenshot-capture]
@@ -11,89 +11,60 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
-      - uses: actions/setup-python@v5
+          ref: f6e610b
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.12'
-      - name: 安装真实 GTK/libadwaita 图形环境
+          node-version: 22
+          cache: npm
+          cache-dependency-path: settings-ui/package-lock.json
+      - name: Install desktop build and display dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool fonts-noto-cjk
-          python -m pip install --user mss pillow
-      - name: 启动真实设置程序并按统一尺寸截取全部页面与主题
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xdotool imagemagick
+      - name: Build the shared frontend and Linux application
         run: |
-          mkdir -p screenshots/linux
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_CACHE_HOME="$RUNNER_TEMP/cache"
-          mkdir -p "$XDG_CONFIG_HOME/fcitx5/conf" "$XDG_CACHE_HOME"
-          export PYTHONPATH="$HOME/.local/lib/python3.12/site-packages"
-          export SCREENSHOT_DIR="$GITHUB_WORKSPACE/screenshots/linux"
-          xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
-            set -euo pipefail
-            for theme in Light Dark; do
-              printf "SettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
-              for width in 900 620; do
-                for page in general input emoji voice translate words stats update; do
-                  /usr/bin/python3 -c "$(printf %s aW1wb3J0IGltcG9ydGxpYi5tYWNoaW5lcnksaW1wb3J0bGliLnV0aWwsc3lzOyBwPSJzZXR0aW5ncy93b3d0eXBlLWNvbmZpZyI7IGw9aW1wb3J0bGliLm1hY2hpbmVyeS5Tb3VyY2VGaWxlTG9hZGVyKCJ3b3d0eXBlX2NhcHR1cmVfdWkiLHApOyBzPWltcG9ydGxpYi51dGlsLnNwZWNfZnJvbV9sb2FkZXIobC5uYW1lLGwpOyBtPWltcG9ydGxpYi51dGlsLm1vZHVsZV9mcm9tX3NwZWMocyk7IGwuZXhlY19tb2R1bGUobSk7IHBhZ2U9c3lzLmFyZ3ZbMV07IG0uQVBQX0lEPSJpby5naXRodWIuR2xvcmlkdXN0Lldvd1R5cGUuQ2FwdHVyZS4iK3BhZ2U7IENhcHR1cmVBcHA9dHlwZSgiQ2FwdHVyZUFwcCIsKG0uU2V0dGluZ3NBcHAsKSx7ImRvX2FjdGl2YXRlIjpsYW1iZGEgc2VsZjooc2V0YXR0cihzZWxmLCJjYXB0dXJlX3dpbmRvdyIsbS5TZXR0aW5nc1dpbmRvdyhzZWxmKSksc2VsZi5jYXB0dXJlX3dpbmRvdy5zaG93X3BhZ2UocGFnZSkscHJpbnQoIkNBUFRVUkUiLHBhZ2Usc2VsZi5jYXB0dXJlX3dpbmRvdy5zdGFjay5nZXRfdmlzaWJsZV9jaGlsZF9uYW1lKCksc2VsZi5jYXB0dXJlX3dpbmRvdy5nZXRfdGl0bGUoKSxmbHVzaD1UcnVlKSxzZWxmLmNhcHR1cmVfd2luZG93LnByZXNlbnQoKSlbLTFdfSk7IHN5cy5leGl0KENhcHR1cmVBcHAoKS5ydW4oW3BdKSk= | base64 -d)" "$page" & app=$!
-                  for i in $(seq 1 40); do
-                    wid=$(xdotool search --onlyvisible --name "WowType 设置" 2>/dev/null | tail -1 || true)
-                    [ -n "$wid" ] && break
-                    sleep .25
-                  done
-                  [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
-                  xdotool windowsize "$wid" "$width" 680
-                  sleep 1
-                  WID="$wid" PAGE="$page" THEME="$theme" WIDTH="$width" python -c "$(printf %s aW1wb3J0IG9zLG1zcyxzdWJwcm9jZXNzOyBmcm9tIFBJTCBpbXBvcnQgSW1hZ2U7IGc9c3VicHJvY2Vzcy5jaGVja19vdXRwdXQoWyJ4ZG90b29sIiwiZ2V0d2luZG93Z2VvbWV0cnkiLCItLXNoZWxsIixvcy5lbnZpcm9uWyJXSUQiXV0sdGV4dD1UcnVlKTsgZD1kaWN0KHguc3BsaXQoIj0iLDEpIGZvciB4IGluIGcuc3BsaXRsaW5lcygpIGlmICI9IiBpbiB4KTsgYm94PXsibGVmdCI6aW50KGRbIlgiXSksInRvcCI6aW50KGRbIlkiXSksIndpZHRoIjppbnQoZFsiV0lEVEgiXSksImhlaWdodCI6aW50KGRbIkhFSUdIVCJdKX07IHM9bXNzLm1zcygpOyBzaG90PXMuZ3JhYihib3gpOyBJbWFnZS5mcm9tYnl0ZXMoIlJHQiIsc2hvdC5zaXplLHNob3QucmdiKS5zYXZlKG9zLnBhdGguam9pbihvcy5lbnZpcm9uWyJTQ1JFRU5TSE9UX0RJUiJdLCJsaW51eC17fS17fS17fS5wbmciLmZvcm1hdChvcy5lbnZpcm9uWyJUSEVNRSJdLmxvd2VyKCksb3MuZW52aXJvblsiUEFHRSJdLG9zLmVudmlyb25bIldJRFRIIl0pKSxvcHRpbWl6ZT1UcnVlKQ== | base64 -d)"
-                  kill "$app"; wait "$app" || true
-                  unset wid
-                done
-              done
-            done
-          '
+          cd settings-ui
+          npm ci
+          npm run build
+          cargo build --manifest-path src-tauri/Cargo.toml --release
+      - name: Launch the real app, verify config write, capture light and dark
+        run: |
+          mkdir -p artifacts/linux
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/wowtype-config"
+          mkdir -p "$XDG_CONFIG_HOME/fcitx5/conf"
+          config="$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash -euo pipefail -c '
+            binary="settings-ui/src-tauri/target/release/wowtype-settings-ui"
+            printf "CandidateLayout=Horizontal\\nPageSize=7\\nSettingsTheme=Light\\nSettingsAccent=Green\\n" > "$1"
+            "$binary" & app=$!
+            for i in $(seq 1 60); do wid=$(xdotool search --onlyvisible --name "WowType" 2>/dev/null | tail -1 || true); [ -n "$wid" ] && break; sleep .5; done
+            [ -n "${wid:-}" ] || { echo "Shared settings window did not appear"; exit 1; }
+            xdotool windowmove "$wid" 30 30
+            xdotool windowsize "$wid" 900 680
+            sleep 2
+            import -window "$wid" artifacts/linux/shared-light-900.png
+            xdotool mousemove --window "$wid" 810 260 click 1
+            sleep .4
+            xdotool key End Return
+            sleep 1
+            grep -q "^CandidateLayout=Vertical$" "$1" || { cat "$1"; echo "Layout change did not reach wowtype.conf"; exit 1; }
+            kill "$app"; wait "$app" || true
+            printf "CandidateLayout=Vertical\\nPageSize=7\\nSettingsTheme=Dark\\nSettingsAccent=Green\\n" > "$1"
+            "$binary" & app=$!
+            for i in $(seq 1 60); do wid=$(xdotool search --onlyvisible --name "WowType" 2>/dev/null | tail -1 || true); [ -n "$wid" ] && break; sleep .5; done
+            [ -n "${wid:-}" ] || { echo "Dark settings window did not appear"; exit 1; }
+            xdotool windowmove "$wid" 30 30
+            xdotool windowsize "$wid" 900 680
+            sleep 2
+            import -window "$wid" artifacts/linux/shared-dark-900.png
+            kill "$app"; wait "$app" || true
+          ' _ "$config"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: settings-ui-linux
-          path: screenshots/linux
-          retention-days: 14
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: OrekiDawson/WowType
-          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
-      - uses: dtolnay/rust-toolchain@stable
-      - name: 构建实际 macOS SwiftUI 设置程序
-        run: |
-          rustup target add aarch64-apple-darwin
-          scripts/make-data.sh "" dist/data
-          scripts/make-wubi.sh "" dist/data
-          WOWTYPE_MACOS_ARCHS=arm64 macos/build.sh dist/data dist/macos
-      - name: 运行浅色和深色 SwiftUI 设置页并截图
-        run: |
-          mkdir -p screenshots/macos
-          mkdir -p "$HOME/Library/Application Support/WowType"
-          for theme in light dark; do
-            if [ "$theme" = dark ]; then mode=Dark; else mode=Light; fi
-            printf 'SettingsTheme=%s\nSettingsAccent=Green\n' "$mode" > "$HOME/Library/Application Support/WowType/wowtype.conf"
-            for width in 900 620; do
-              for page in general input emoji voice translate words stats; do
-                open -n dist/macos/WowType.app --args --settings "$page"
-                sleep 3
-                osascript -e "tell application \"System Events\" to tell process \"WowType\" to set size of front window to {$width, 680}"
-                sleep 1
-                window_id=$(swift -e 'import Foundation; import CoreGraphics; let a = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)! as! [[String: Any]]; for w in a { if w[kCGWindowOwnerName as String] as? String == "WowType", let n = w[kCGWindowNumber as String] { print(n); break } }' | head -1)
-                [ -n "$window_id" ] || { echo "macOS 设置窗口未找到: $page"; exit 1; }
-                screencapture -x -l "$window_id" "screenshots/macos/macos-$theme-$page-$width.png"
-                pkill -x WowType || true
-              done
-            done
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: settings-ui-macos
-          path: screenshots/macos
+          name: shared-settings-linux-stage
+          path: artifacts/linux
           retention-days: 14
   windows:
     runs-on: windows-latest
@@ -101,45 +72,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
+          ref: f6e610b
       - uses: dtolnay/rust-toolchain@stable
-      - name: 构建实际 Windows 设置程序
-        shell: pwsh
-        run: |
-          cargo build --release --locked -p wowtype-core --target-dir target/windows
-          cmake -S windows -B build/windows -A x64 -DWOWTYPE_CORE_LIB="$(Resolve-Path target/windows/release/wowtype_core.lib)"
-          cmake --build build/windows --config Release --target wowtype-settings
-      - name: 启动 Windows 设置程序并截取真实窗口
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Add-Type @'
-          using System; using System.Runtime.InteropServices;
-          public class Win32 { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); public struct RECT { public int Left,Top,Right,Bottom; } }
-          '@
-          New-Item screenshots/windows -ItemType Directory -Force | Out-Null
-          New-Item "$env:LOCALAPPDATA/WowType" -ItemType Directory -Force | Out-Null
-          foreach ($theme in @('light','dark')) {
-            $mode = if ($theme -eq 'dark') { 'Dark' } else { 'Light' }
-            "SettingsTheme=$mode`nSettingsAccent=Green" | Set-Content "$env:LOCALAPPDATA/WowType/wowtype.conf" -Encoding ascii
-            foreach ($width in @(900,620)) {
-            foreach ($page in @('常规','候选','输入','模糊音','标点与表情','跨设备','语音','翻译','自定义词','统计')) {
-              $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -ArgumentList '--page', $page -PassThru
-              for ($i=0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
-              Start-Sleep -Seconds 2
-              [Win32]::SetWindowPos($p.MainWindowHandle,[IntPtr]::Zero,40,40,$width,680,0x0004) | Out-Null
-              Start-Sleep -Milliseconds 500
-              $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
-              if ($g.Right -le $g.Left) { throw "Windows 设置窗口未启动: $page" }
-              $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
-              $stem = @{ '常规'='general'; '候选'='candidate'; '输入'='input'; '模糊音'='fuzzy'; '标点与表情'='emoji-punctuation'; '跨设备'='sync'; '语音'='voice'; '翻译'='translation'; '自定义词'='custom-words'; '统计'='stats' }[$page]
-              $b.Save("screenshots/windows/windows-$theme-$stem-$width.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
-            }
-            }
-          }
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/setup-node@v4
         with:
-          name: settings-ui-windows
-          path: screenshots/windows
-          retention-days: 14
+          node-version: 22
+          cache: npm
+          cache-dependency-path: settings-ui/package-lock.json
+      - name: Build the shared frontend and Windows application
+        shell: pwsh
+        run: |
+          cd settings-ui
+          npm ci
+          npm run build
+          cargo build --manifest-path src-tauri/Cargo.toml --release
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: f6e610b
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: settings-ui/package-lock.json
+      - name: Build the shared frontend and macOS application
+        run: |
+          cd settings-ui
+          npm ci
+          npm run build
+          cargo build --manifest-path src-tauri/Cargo.toml --release
