@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 8b3005529a08f0a0628bf659b2821cd8389f6f79
+          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 8b3005529a08f0a0628bf659b2821cd8389f6f79
+          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -167,13 +167,9 @@ jobs:
             [WowWindow]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 20, 20, 900, 680, 0x0040) | Out-Null
             [WowWindow]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
             Start-Sleep -Seconds 10
-            $rect = [WowWindow+RECT]::new()
-            [WowWindow]::GetWindowRect($process.MainWindowHandle, [ref]$rect) | Out-Null
-            $width = $rect.Right - $rect.Left
-            $height = $rect.Bottom - $rect.Top
-            $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+            $bitmap = [System.Drawing.Bitmap]::new(900, 680)
             $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+            $graphics.CopyFromScreen(20, 20, 0, 0, $bitmap.Size)
             $bitmap.Save($destination, [System.Drawing.Imaging.ImageFormat]::Png)
             $graphics.Dispose(); $bitmap.Dispose()
             $process.Kill(); $process.WaitForExit()
@@ -192,7 +188,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 8b3005529a08f0a0628bf659b2821cd8389f6f79
+          ref: 59fac18ce77e69d7d4b49461df68e7059ca917eb
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
