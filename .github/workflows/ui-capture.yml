@@ -104,7 +104,7 @@ jobs:
           cache: npm
           cache-dependency-path: settings-ui/package-lock.json
       - name: Build the shared frontend and Windows application
-        shell: pwsh
+        shell: bash
         run: |
           cd settings-ui
           npm ci
