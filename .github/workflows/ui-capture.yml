@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
+          ref: 1addde331a24a917cff14c99f575d2f7fd56ebe4
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
@@ -27,6 +27,24 @@ jobs:
           cd settings-ui
           npm ci
           npm run build
+          ./node_modules/.bin/tsc src/locale.ts --module commonjs --target ES2022 --moduleResolution node --resolveJsonModule --esModuleInterop --skipLibCheck --outDir "$RUNNER_TEMP/wowtype-locale"
+          node - "$RUNNER_TEMP/wowtype-locale/locale.js" "$RUNNER_TEMP/wowtype-locale/locales" <<'NODE'
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const locale = require(process.argv[2]);
+          const files = process.argv[3];
+          const en = require(path.join(files, 'en-US.json'));
+          const hans = require(path.join(files, 'zh-Hans.json'));
+          const hant = require(path.join(files, 'zh-Hant.json'));
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hans).sort(), 'zh-Hans must cover every en-US key');
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hant).sort(), 'zh-Hant must cover every en-US key');
+          for (const value of Object.values(en)) assert.doesNotMatch(value, /[\u3400-\u9fff]|\{\{[^}]+\}\}/, 'en-US must have no Chinese or unresolved tokens');
+          for (const [tag, expected] of [['zh-CN','zh-CN'],['zh-TW','zh-TW'],['zh-HK','zh-HK'],['zh-MO','zh-MO'],['zh-SG','zh-SG'],['zh-MY','zh-MY'],['zh-Hant-MY','zh-Hant'],['zh-Hans-MY','zh-MY'],['zh-Hant-CN','zh-Hant'],['yue-Hant-HK','zh-HK'],['ja-JP','zh-Hans'],['bo-IN','zh-Hans'],['lzh','zh-Hant'],['fr-FR','en-US']]) assert.equal(locale.matchSystemLanguages([tag]), expected, tag);
+          assert.equal(locale.matchSystemLanguages(['fr-FR','zh-TW']), 'en-US');
+          assert.equal(locale.messagesFor('zh-Hant-MY')['term.network'], '網路');
+          assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
+          console.log('locale matching and fallback checks passed');
+          NODE
           cargo build --manifest-path src-tauri/Cargo.toml --release
       - name: Launch the real app, verify config write, capture light and dark
         run: |
@@ -78,7 +96,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
+          ref: 1addde331a24a917cff14c99f575d2f7fd56ebe4
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
@@ -91,6 +109,24 @@ jobs:
           cd settings-ui
           npm ci
           npm run build
+          ./node_modules/.bin/tsc src/locale.ts --module commonjs --target ES2022 --moduleResolution node --resolveJsonModule --esModuleInterop --skipLibCheck --outDir "$RUNNER_TEMP/wowtype-locale"
+          node - "$RUNNER_TEMP/wowtype-locale/locale.js" "$RUNNER_TEMP/wowtype-locale/locales" <<'NODE'
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const locale = require(process.argv[2]);
+          const files = process.argv[3];
+          const en = require(path.join(files, 'en-US.json'));
+          const hans = require(path.join(files, 'zh-Hans.json'));
+          const hant = require(path.join(files, 'zh-Hant.json'));
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hans).sort(), 'zh-Hans must cover every en-US key');
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hant).sort(), 'zh-Hant must cover every en-US key');
+          for (const value of Object.values(en)) assert.doesNotMatch(value, /[\u3400-\u9fff]|\{\{[^}]+\}\}/, 'en-US must have no Chinese or unresolved tokens');
+          for (const [tag, expected] of [['zh-CN','zh-CN'],['zh-TW','zh-TW'],['zh-HK','zh-HK'],['zh-MO','zh-MO'],['zh-SG','zh-SG'],['zh-MY','zh-MY'],['zh-Hant-MY','zh-Hant'],['zh-Hans-MY','zh-MY'],['zh-Hant-CN','zh-Hant'],['yue-Hant-HK','zh-HK'],['ja-JP','zh-Hans'],['bo-IN','zh-Hans'],['lzh','zh-Hant'],['fr-FR','en-US']]) assert.equal(locale.matchSystemLanguages([tag]), expected, tag);
+          assert.equal(locale.matchSystemLanguages(['fr-FR','zh-TW']), 'en-US');
+          assert.equal(locale.messagesFor('zh-Hant-MY')['term.network'], '網路');
+          assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
+          console.log('locale matching and fallback checks passed');
+          NODE
           cargo build --manifest-path src-tauri/Cargo.toml --release
   macos:
     runs-on: macos-15
@@ -98,7 +134,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 1737a275c50f815be36b1f31ea124b1a3121ab1f
+          ref: 1addde331a24a917cff14c99f575d2f7fd56ebe4
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
@@ -110,4 +146,22 @@ jobs:
           cd settings-ui
           npm ci
           npm run build
+          ./node_modules/.bin/tsc src/locale.ts --module commonjs --target ES2022 --moduleResolution node --resolveJsonModule --esModuleInterop --skipLibCheck --outDir "$RUNNER_TEMP/wowtype-locale"
+          node - "$RUNNER_TEMP/wowtype-locale/locale.js" "$RUNNER_TEMP/wowtype-locale/locales" <<'NODE'
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const locale = require(process.argv[2]);
+          const files = process.argv[3];
+          const en = require(path.join(files, 'en-US.json'));
+          const hans = require(path.join(files, 'zh-Hans.json'));
+          const hant = require(path.join(files, 'zh-Hant.json'));
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hans).sort(), 'zh-Hans must cover every en-US key');
+          assert.deepEqual(Object.keys(en).sort(), Object.keys(hant).sort(), 'zh-Hant must cover every en-US key');
+          for (const value of Object.values(en)) assert.doesNotMatch(value, /[\u3400-\u9fff]|\{\{[^}]+\}\}/, 'en-US must have no Chinese or unresolved tokens');
+          for (const [tag, expected] of [['zh-CN','zh-CN'],['zh-TW','zh-TW'],['zh-HK','zh-HK'],['zh-MO','zh-MO'],['zh-SG','zh-SG'],['zh-MY','zh-MY'],['zh-Hant-MY','zh-Hant'],['zh-Hans-MY','zh-MY'],['zh-Hant-CN','zh-Hant'],['yue-Hant-HK','zh-HK'],['ja-JP','zh-Hans'],['bo-IN','zh-Hans'],['lzh','zh-Hant'],['fr-FR','en-US']]) assert.equal(locale.matchSystemLanguages([tag]), expected, tag);
+          assert.equal(locale.matchSystemLanguages(['fr-FR','zh-TW']), 'en-US');
+          assert.equal(locale.messagesFor('zh-Hant-MY')['term.network'], '網路');
+          assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
+          console.log('locale matching and fallback checks passed');
+          NODE
           cargo build --manifest-path src-tauri/Cargo.toml --release
