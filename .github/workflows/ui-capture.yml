@@ -33,7 +33,7 @@ jobs:
               printf "[General]\nSettingsTheme=%s\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
               for width in 1100 620; do
                 for page in general input emoji voice translate words stats update; do
-                  python settings/wowtype-config --page "$page" & app=$!
+                  /usr/bin/python3 settings/wowtype-config --page "$page" & app=$!
                   for i in $(seq 1 40); do
                     wid=$(xdotool search --onlyvisible --name "WowType 设置" 2>/dev/null | tail -1 || true)
                     [ -n "$wid" ] && break
@@ -42,7 +42,7 @@ jobs:
                   [ -n "${wid:-}" ] || { echo "窗口未出现: $page"; exit 1; }
                   xdotool windowsize "$wid" "$width" 760
                   sleep 1
-                  PAGE="$page" THEME="$theme" WIDTH="$width" python -c 'import os,mss; from PIL import Image; s=mss.mss(); shot=s.grab(s.monitors[0]); Image.frombytes("RGB",shot.size,shot.rgb).save(os.path.join(os.environ["SCREENSHOT_DIR"],"linux-{}-{}-{}.png".format(os.environ["THEME"].lower(),os.environ["PAGE"],os.environ["WIDTH"])),optimize=True)'
+                  PAGE="$page" THEME="$theme" WIDTH="$width" /usr/bin/python3 -c 'import os,mss; from PIL import Image; s=mss.mss(); shot=s.grab(s.monitors[0]); Image.frombytes("RGB",shot.size,shot.rgb).save(os.path.join(os.environ["SCREENSHOT_DIR"],"linux-{}-{}-{}.png".format(os.environ["THEME"].lower(),os.environ["PAGE"],os.environ["WIDTH"])),optimize=True)'
                   kill "$app"; wait "$app" || true
                   unset wid
                 done
@@ -111,11 +111,16 @@ jobs:
           New-Item screenshots/windows -ItemType Directory -Force | Out-Null
           foreach ($theme in @('light','dark')) {
             if ($theme -eq 'dark') { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0 -ErrorAction SilentlyContinue } else { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 1 -ErrorAction SilentlyContinue }
-            $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -PassThru
-            Start-Sleep -Seconds 3
-            $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
-            $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
-            $b.Save("screenshots/windows/windows-$theme-general.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
+            foreach ($page in @('常规','候选','翻译','自定义词','统计')) {
+              $p = Start-Process 'build/windows/Release/wowtype-settings.exe' -ArgumentList '--page', $page -PassThru
+              for ($i=0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
+              Start-Sleep -Seconds 2
+              $g = [Win32+RECT]::new(); [Win32]::GetWindowRect($p.MainWindowHandle,[ref]$g) | Out-Null
+              if ($g.Right -le $g.Left) { throw "Windows 设置窗口未启动: $page" }
+              $b = [Drawing.Bitmap]::new($g.Right-$g.Left,$g.Bottom-$g.Top); $d=[Drawing.Graphics]::FromImage($b); $d.CopyFromScreen($g.Left,$g.Top,0,0,$b.Size)
+              $stem = @{ '常规'='general'; '候选'='input'; '翻译'='translation'; '自定义词'='custom-words'; '统计'='stats' }[$page]
+              $b.Save("screenshots/windows/windows-$theme-$stem.png",[Drawing.Imaging.ImageFormat]::Png); $d.Dispose(); $b.Dispose(); Stop-Process -Id $p.Id -Force
+            }
           }
       - uses: actions/upload-artifact@v4
         if: always()
