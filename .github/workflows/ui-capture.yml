@@ -82,7 +82,7 @@ jobs:
                 sleep 3
                 osascript -e "tell application \"System Events\" to tell process \"WowType\" to set size of front window to {$width, 680}"
                 sleep 1
-                window_id=$(swift -e 'import CoreGraphics; let a = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)! as NSArray; for case let w as NSDictionary in a { if w[kCGWindowOwnerName as String] as? String == "WowType", let n = w[kCGWindowNumber as String] { print(n); break } }' | head -1)
+                window_id=$(swift -e 'import Foundation; import CoreGraphics; let a = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)! as! [[String: Any]]; for w in a { if w[kCGWindowOwnerName as String] as? String == "WowType", let n = w[kCGWindowNumber as String] { print(n); break } }' | head -1)
                 [ -n "$window_id" ] || { echo "macOS 设置窗口未找到: $page"; exit 1; }
                 screencapture -x -l "$window_id" "screenshots/macos/macos-$theme-$page-$width.png"
                 pkill -x WowType || true
