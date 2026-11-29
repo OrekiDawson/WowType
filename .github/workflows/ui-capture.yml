@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2ff3da4
+          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2ff3da4
+          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 macOS SwiftUI 设置程序
         run: |
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 2ff3da4
+          ref: 2ff3da41652eba6fc3deb49a939cb6672ef9ce7b
       - uses: dtolnay/rust-toolchain@stable
       - name: 构建实际 Windows 设置程序
         shell: pwsh
