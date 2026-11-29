@@ -18,7 +18,7 @@ jobs:
       - name: 安装真实 GTK/libadwaita 图形环境
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool fonts-noto-cjk
           python -m pip install --user mss pillow
       - name: 启动实际设置程序并截取全部页面、主题与窗口宽度
         run: |
@@ -30,10 +30,10 @@ jobs:
           xvfb-run -a -s '-screen 0 1440x1000x24' bash -c '
             set -euo pipefail
             for theme in Light Dark; do
-              printf "[General]\nSettingsTheme=%s\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
+              printf "SettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$XDG_CONFIG_HOME/fcitx5/conf/wowtype.conf"
               for width in 1100 620; do
                 for page in general input emoji voice translate words stats update; do
-                  /usr/bin/python3 settings/wowtype-config --page "$page" & app=$!
+                  /usr/bin/python3 -c "$(printf %s aW1wb3J0IGltcG9ydGxpYi5tYWNoaW5lcnksaW1wb3J0bGliLnV0aWwsc3lzOyBwPSJzZXR0aW5ncy93b3d0eXBlLWNvbmZpZyI7IGw9aW1wb3J0bGliLm1hY2hpbmVyeS5Tb3VyY2VGaWxlTG9hZGVyKCJ3b3d0eXBlX2NhcHR1cmVfdWkiLHApOyBzPWltcG9ydGxpYi51dGlsLnNwZWNfZnJvbV9sb2FkZXIobC5uYW1lLGwpOyBtPWltcG9ydGxpYi51dGlsLm1vZHVsZV9mcm9tX3NwZWMocyk7IGwuZXhlY19tb2R1bGUobSk7IHBhZ2U9c3lzLmFyZ3ZbMV07IG0uQVBQX0lEPSJpby5naXRodWIuR2xvcmlkdXN0Lldvd1R5cGUuQ2FwdHVyZS4iK3BhZ2U7IHN5cy5leGl0KG0uU2V0dGluZ3NBcHAoKS5ydW4oW3AsIi0tcGFnZSIscGFnZV0pKQ== | base64 -d)" "$page" & app=$!
                   for i in $(seq 1 40); do
                     wid=$(xdotool search --onlyvisible --name "WowType 设置" 2>/dev/null | tail -1 || true)
                     [ -n "$wid" ] && break
