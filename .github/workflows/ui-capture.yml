@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xdotool
-          python -m pip install --user mss
+          python -m pip install --user mss pillow
       - name: 启动实际设置程序并截取全部页面、主题与窗口宽度
         run: |
           mkdir -p screenshots/linux
