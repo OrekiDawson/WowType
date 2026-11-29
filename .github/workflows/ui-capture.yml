@@ -79,7 +79,7 @@ jobs:
             [ -n "${wid:-}" ] || { echo "Dark settings window did not appear"; exit 1; }
             xdotool windowmove "$wid" 30 30
             xdotool windowsize "$wid" 900 680
-            sleep 2
+            sleep 8
             import -window "$wid" artifacts/linux/shared-dark-900.png
             kill "$app"; wait "$app" || true
           ' _ "$config"
@@ -134,6 +134,52 @@ jobs:
           console.log('locale matching and fallback checks passed');
           NODE
           npm run tauri -- build --no-bundle
+      - name: Launch the real Windows app and capture light and dark
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "wowtype-local"
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:LOCALAPPDATA "WowType"), "artifacts/windows" | Out-Null
+          $config = Join-Path $env:LOCALAPPDATA "WowType/wowtype.conf"
+          @("CandidateLayout=Horizontal", "PageSize=7", "SettingsTheme=Light", "SettingsAccent=Green") | Set-Content -Encoding utf8 $config
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class WowWindow {
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+          }
+          '@
+          Add-Type -AssemblyName System.Drawing
+          function Start-WowType([string]$theme, [string]$destination) {
+            if ($theme -eq "Dark") {
+              @("CandidateLayout=Horizontal", "PageSize=7", "SettingsTheme=Dark", "SettingsAccent=Green") | Set-Content -Encoding utf8 $config
+            }
+            $process = Start-Process -FilePath "target/release/wowtype-settings-ui.exe" -PassThru
+            for ($i=0; $i -lt 60; $i++) {
+              $process.Refresh()
+              if ($process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw "WowType settings window did not appear." }
+            [WowWindow]::SetWindowPos($process.MainWindowHandle, [IntPtr]::Zero, 20, 20, 900, 680, 0x0040) | Out-Null
+            [WowWindow]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
+            Start-Sleep -Seconds 10
+            $bitmap = [System.Drawing.Bitmap]::new(900, 680)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen(20, 20, 0, 0, $bitmap.Size)
+            $bitmap.Save($destination, [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose(); $bitmap.Dispose()
+            $process.Kill(); $process.WaitForExit()
+          }
+          Start-WowType "Light" "artifacts/windows/shared-light-900.png"
+          Start-WowType "Dark" "artifacts/windows/shared-dark-900.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-settings-windows-stage
+          path: artifacts/windows
+          retention-days: 14
   macos:
     runs-on: macos-15
     steps:
@@ -172,3 +218,34 @@ jobs:
           console.log('locale matching and fallback checks passed');
           NODE
           npm run tauri -- build --no-bundle
+      - name: Launch the real macOS app and capture light and dark
+        run: |
+          mkdir -p artifacts/macos "$RUNNER_TEMP/wowtype-home/Library/Application Support/WowType" "$RUNNER_TEMP/wowtype-data"
+          export HOME="$RUNNER_TEMP/wowtype-home" XDG_DATA_HOME="$RUNNER_TEMP/wowtype-data"
+          config="$HOME/Library/Application Support/WowType/wowtype.conf"
+          capture() {
+            theme="$1"
+            destination="$2"
+            printf "CandidateLayout=Horizontal\nPageSize=7\nSettingsTheme=%s\nSettingsAccent=Green\n" "$theme" > "$config"
+            target/release/wowtype-settings-ui &
+            app=$!
+            window_id=""
+            for i in $(seq 1 60); do
+              window_id=$(osascript -e "tell application \"System Events\" to get id of window 1 of (first process whose unix id is $app)" 2>/dev/null || true)
+              [ -n "$window_id" ] && break
+              sleep .5
+            done
+            [ -n "$window_id" ] || { echo "Could not find the WowType window ID through System Events"; kill "$app" || true; return 1; }
+            sleep 10
+            screencapture -l "$window_id" -x "$destination"
+            kill "$app"
+            wait "$app" || true
+          }
+          capture Light artifacts/macos/shared-light-900.png
+          capture Dark artifacts/macos/shared-dark-900.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-settings-macos-stage
+          path: artifacts/macos
+          retention-days: 14
