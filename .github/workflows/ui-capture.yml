@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
+          ref: 75af96f8af3fea2847f51fe4bc4bf893e33a6230
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -46,7 +46,7 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+          npm run tauri -- build --no-bundle
       - name: Launch the real app, verify config write, capture light and dark
         run: |
           mkdir -p artifacts/linux
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
+          ref: 75af96f8af3fea2847f51fe4bc4bf893e33a6230
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -133,14 +133,14 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+          npm run tauri -- build --no-bundle
   macos:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 933d8ce621f9d48acd5010045b813ab1a88fff3c
+          ref: 75af96f8af3fea2847f51fe4bc4bf893e33a6230
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -171,4 +171,4 @@ jobs:
           assert.equal(locale.messagesFor('en-US')['page.candidates.title'], 'Candidates');
           console.log('locale matching and fallback checks passed');
           NODE
-          cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+          npm run tauri -- build --no-bundle
