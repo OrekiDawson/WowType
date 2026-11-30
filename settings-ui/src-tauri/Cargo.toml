@@ -4,6 +4,16 @@ version = "0.1.0"
 description = "Shared WowType settings interface"
 edition = "2021"
 rust-version = "1.77.2"
+autobins = false
+
+[features]
+default = []
+desktop = ["dep:tauri"]
+
+[[bin]]
+name = "wowtype-settings-ui"
+path = "src/main.rs"
+required-features = ["desktop"]
 
 [build-dependencies]
 tauri-build = { version = "2.5.3", features = [] }
@@ -11,6 +21,6 @@ tauri-build = { version = "2.5.3", features = [] }
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2.9.1", features = [] }
+tauri = { version = "2.9.1", features = [], optional = true }
 tempfile = "3"
 wowtype-config-sync = { path = "../../config-sync" }
