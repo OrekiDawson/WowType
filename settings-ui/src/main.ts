@@ -18,7 +18,10 @@ type Settings = {
 };
 type CustomWord = { code: string; word: string };
 type StatsReport = { enabled: boolean; days: Array<{date:string;chars:number;activeMs:number}>; totalChars:number; activeMs:number };
-type SettingsPage = "candidates" | "input" | "appearance" | "emoji" | "voice" | "words" | "stats";
+type SettingsPage = "candidates" | "input" | "appearance" | "emoji" | "voice" | "words" | "stats" | "sync";
+type SyncHistoryEntry = { id: string; message: string; timestampSeconds: number };
+type SyncStatus = { networkSyncEnabled: boolean; remoteName: string | null; localBackupPath: string; latestBackup: SyncHistoryEntry | null };
+type SyncRepositoryChoice = { name: string; cloneUrl: string; private: boolean };
 
 const root = document.querySelector<HTMLElement>("#app")!;
 const localeChoices: string[] = [
@@ -34,6 +37,16 @@ let pending = new Set<string>();
 let currentPage: SettingsPage = "candidates";
 let customWords: CustomWord[] = [];
 let statsReport: StatsReport = { enabled: false, days: [], totalChars: 0, activeMs: 0 };
+let syncStatus: SyncStatus | null = null;
+let syncHistory: SyncHistoryEntry[] = [];
+let syncBusy = false;
+let syncError = "";
+let syncProvider = "github";
+let syncApiBase = "";
+let syncNamespace = "";
+let syncRemoteName = "wowtype";
+let syncRepositoryName = "wowtype-settings";
+let syncRepositories: SyncRepositoryChoice[] = [];
 let previewPinyin = "nihao";
 let searchQuery = "";
 let wordQuery = "";
@@ -400,7 +413,7 @@ function candidatePreview() {
 
 const pageTitleKeys: Record<SettingsPage, string> = {
   candidates: "page.candidates.title", input: "page.input.title", appearance: "page.appearance.title", emoji: "page.emoji.title",
-  voice: "page.voice.title", words: "page.words.title", stats: "page.stats.title",
+  voice: "page.voice.title", words: "page.words.title", stats: "page.stats.title", sync: "page.sync.title",
 };
 
 function searchResultMarkup() {
@@ -553,6 +566,33 @@ function statsPage() {
     <div class="stats-days">${rows || `<p class="empty-state">${t("status.noStats")}</p>`}</div></section>`;
 }
 
+function syncPage() {
+  const latest = syncStatus?.latestBackup;
+  const providers = [["github", "GitHub"], ["gitee", "Gitee"], ["gitlab", "GitLab"], ["gitea", "Gitea"], ["forgejo", "Forgejo"], ["bitbucket", "Bitbucket"]];
+  const providerFields = `<label><span>${t("field.sync.provider")}</span><select id="sync-provider">${providers.map(([id, name]) => `<option value="${id}" ${syncProvider === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+    <label><span>${t("field.sync.apiBase")}</span><input id="sync-api-base" type="url" value="${escape(syncApiBase)}" placeholder="https://git.example/api/v1" autocomplete="url"></label>
+    <label><span>${t("field.sync.namespace")}</span><input id="sync-namespace" value="${escape(syncNamespace)}" autocomplete="organization"></label>
+    <label><span>${t("field.sync.remoteName")}</span><input id="sync-remote-name" value="${escape(syncRemoteName)}" required maxlength="64" autocomplete="off"></label>
+    <label><span>${t("field.sync.secret")}</span><input id="sync-provider-token" type="password" autocomplete="new-password"></label>
+    <label><span>${t("field.sync.repositoryName")}</span><input id="sync-repository-name" value="${escape(syncRepositoryName)}" required maxlength="100" autocomplete="off"></label>
+    <div class="sync-actions"><button type="button" class="sync-secondary" data-provider-action="load" ${syncBusy ? "disabled" : ""}>${t("action.sync.loadRepos")}</button><button type="button" class="sync-primary" data-provider-action="create" ${syncBusy ? "disabled" : ""}>${t("action.sync.createPrivate")}</button></div>
+    ${syncRepositories.length ? `<label><span>${t("field.sync.repositoryName")}</span><select id="sync-repository-choice">${syncRepositories.map((repository, index) => `<option value="${index}">${escape(repository.name)}</option>`).join("")}</select></label><button type="button" class="sync-secondary" data-provider-action="use" ${syncBusy ? "disabled" : ""}>${t("action.sync.useRepo")}</button>` : ""}`;
+  return `<section class="card"><h2>${icon("folder_open")}<span>${t("group.sync.localBackup")}</span></h2>
+    <p class="card-intro">${escape(syncStatus?.localBackupPath ?? "")}</p>
+    <div class="sync-actions"><button type="button" class="sync-primary" data-sync-action="backup" ${syncBusy ? "disabled" : ""}>${icon("save")}${t("action.sync.backup")}</button><span class="sync-feedback" role="status">${syncBusy ? t("status.loading") : latest ? `${t("label.sync.latest")}: ${new Date(latest.timestampSeconds * 1000).toLocaleString(locale)}` : ""}</span></div>
+  </section>
+  <section class="card"><h2>${icon("cloud_sync")}<span>${t("group.sync.remote")}</span></h2>
+    ${syncStatus?.remoteName ? `<div class="setting-row"><span class="row-copy"><span class="row-title">${escape(syncStatus.remoteName)}</span><span class="row-help">${t(syncStatus.networkSyncEnabled ? "status.sync.enabled" : "status.sync.offline")}</span></span><span class="control-wrap"><button type="button" class="sync-secondary" data-sync-action="sync" ${syncBusy || !syncStatus.networkSyncEnabled ? "disabled" : ""}>${t("action.sync.now")}</button><button type="button" class="sync-link" data-sync-action="remove">${t("action.sync.removeRemote")}</button></span></div>` : `<form class="sync-form" id="sync-provider-form">${providerFields}</form>
+    <details class="sync-custom"><summary>${t("field.sync.url")}</summary><form class="sync-form" id="sync-remote-form"><label><span>${t("field.sync.name")}</span><input name="name" required maxlength="64" autocomplete="off"></label><label><span>${t("field.sync.url")}</span><input name="url" required type="url" placeholder="https://git.example/you/wowtype-sync.git" autocomplete="url"></label><label><span>${t("field.sync.secret")}</span><input name="secret" type="password" autocomplete="new-password"></label><label class="sync-check"><input name="privateConfirmed" type="checkbox" required><span>${t("check.sync.private")}</span></label><button type="submit" class="sync-primary" ${syncBusy ? "disabled" : ""}>${t("action.sync.connect")}</button></form></details>`}
+    <p class="row-help">${t("help.sync.credentials")}</p><p class="row-help">${t("help.sync.private")}</p>
+    ${syncError ? `<p class="sync-error" role="alert">${escape(syncError)} <button type="button" class="sync-link" data-sync-action="retry">${t("action.retry")}</button></p>` : ""}
+    <label class="setting-row switch-row"><span class="row-copy"><span class="row-title">${t("switch.sync.network")}</span></span><span class="control-wrap"><input class="switch" id="sync-network-enabled" type="checkbox" aria-label="${t("switch.sync.network")}" ${syncStatus?.networkSyncEnabled ? "checked" : ""}><span class="switch-visual" aria-hidden="true"></span></span></label>
+  </section>
+  <section class="card"><h2>${icon("history")}<span>${t("action.sync.history")}</span></h2>
+    ${syncHistory.length ? `<div class="sync-history">${syncHistory.map((entry) => `<div class="setting-row"><span class="row-copy"><span class="row-title">${escape(entry.message)}</span><span class="row-help">${new Date(entry.timestampSeconds * 1000).toLocaleString(locale)}</span></span><button class="sync-secondary" type="button" data-sync-restore="${escape(entry.id)}">${t("action.sync.restore")}</button></div>`).join("")}</div>` : `<p class="empty-state">${t("status.sync.noHistory")}</p>`}
+  </section>`;
+}
+
 function render() {
   const oldScrollTop = root.querySelector<HTMLElement>(".content")?.scrollTop ?? 0;
   const oldActive = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
@@ -569,6 +609,7 @@ function render() {
     voice: { title: "page.voice.title", description: "page.voice.description" },
     words: { title: "page.words.title", description: "page.words.description" },
     stats: { title: "page.stats.title", description: "page.stats.description" },
+    sync: { title: "page.sync.title", description: "page.sync.description" },
   }[currentPage];
   document.documentElement.lang = canonicalTag(locale);
   root.innerHTML = `<div class="window">
@@ -588,10 +629,11 @@ function render() {
         <button class="nav-item ${currentPage === "voice" ? "active" : ""}" data-page="voice" title="${t("nav.voice")}" aria-label="${t("nav.voice")}" ${currentPage === "voice" ? 'aria-current="page"' : ""}>${icon("mic")}<span>${t("nav.voice")}</span></button>
         <button class="nav-item ${currentPage === "words" ? "active" : ""}" data-page="words" title="${t("nav.words")}" aria-label="${t("nav.words")}" ${currentPage === "words" ? 'aria-current="page"' : ""}>${icon("menu_book")}<span>${t("nav.words")}</span></button>
         <button class="nav-item ${currentPage === "stats" ? "active" : ""}" data-page="stats" title="${t("nav.stats")}" aria-label="${t("nav.stats")}" ${currentPage === "stats" ? 'aria-current="page"' : ""}>${icon("bar_chart")}<span>${t("nav.stats")}</span></button>
+        <button class="nav-item ${currentPage === "sync" ? "active" : ""}" data-page="sync" title="${t("nav.sync")}" aria-label="${t("nav.sync")}" ${currentPage === "sync" ? 'aria-current="page"' : ""}>${icon("cloud_sync")}<span>${t("nav.sync")}</span></button>
       </aside>
       <main class="content"><div class="global-search">${icon("search")}<input id="settings-search" type="search" value="${escape(searchQuery)}" placeholder="${t("search.placeholder")}" aria-label="${t("search.label")}" aria-controls="search-results" aria-expanded="${Boolean(searchQuery.trim())}"><kbd>${isMac ? "⌘ F" : "Ctrl F"}</kbd><div id="search-results" class="search-results" role="listbox" aria-label="${t("search.label")}" ${searchQuery.trim() ? "" : "hidden"}>${searchResultMarkup()}</div></div>
         <div class="page-heading"><div><h1>${t(pageKeys.title)}</h1><p>${t(pageKeys.description)}</p></div><span id="save-status" role="status" aria-live="polite"></span></div>
-        ${currentPage === "candidates" ? candidatesPage() : currentPage === "input" ? inputPage() : currentPage === "appearance" ? appearancePage() : currentPage === "emoji" ? emojiPage() : currentPage === "voice" ? voicePage() : currentPage === "words" ? wordsPage() : statsPage()}
+        ${currentPage === "candidates" ? candidatesPage() : currentPage === "input" ? inputPage() : currentPage === "appearance" ? appearancePage() : currentPage === "emoji" ? emojiPage() : currentPage === "voice" ? voicePage() : currentPage === "words" ? wordsPage() : currentPage === "sync" ? syncPage() : statsPage()}
       </main>
     </div>
   </div>`;
@@ -674,6 +716,34 @@ function confirmAction(message: string): Promise<boolean> {
   });
 }
 
+async function refreshGitSyncState() {
+  try {
+    syncStatus = await invoke<SyncStatus>("git_sync_status");
+    syncHistory = await invoke<SyncHistoryEntry[]>("git_sync_history", { limit: 20 });
+  } catch (error) {
+    syncError = String(error);
+  }
+}
+
+async function runGitSync(action: "backup" | "sync" | "remove" | "retry") {
+  if (syncBusy) return;
+  syncBusy = true;
+  syncError = "";
+  render();
+  try {
+    if (action === "backup") await invoke("git_sync_backup_now");
+    else if (action === "sync" || action === "retry") await invoke("git_sync_now");
+    else if (syncStatus?.remoteName) await invoke("git_sync_remove_remote", { name: syncStatus.remoteName });
+    await refreshGitSyncState();
+  } catch (error) {
+    syncError = String(error);
+    await refreshGitSyncState();
+  } finally {
+    syncBusy = false;
+    render();
+  }
+}
+
 function bind() {
   const search = root.querySelector<HTMLInputElement>("#settings-search")!;
     search.addEventListener("input", () => {
@@ -705,6 +775,75 @@ function bind() {
     currentPage = button.dataset.page as SettingsPage;
     localStorage.setItem("wowtype.settings.page", currentPage);
     render();
+  }));
+  root.querySelector<HTMLSelectElement>("#sync-provider")?.addEventListener("change", event => { syncProvider = (event.currentTarget as HTMLSelectElement).value; });
+  root.querySelector<HTMLInputElement>("#sync-api-base")?.addEventListener("input", event => { syncApiBase = (event.currentTarget as HTMLInputElement).value; });
+  root.querySelector<HTMLInputElement>("#sync-namespace")?.addEventListener("input", event => { syncNamespace = (event.currentTarget as HTMLInputElement).value; });
+  root.querySelector<HTMLInputElement>("#sync-remote-name")?.addEventListener("input", event => { syncRemoteName = (event.currentTarget as HTMLInputElement).value; });
+  root.querySelector<HTMLInputElement>("#sync-repository-name")?.addEventListener("input", event => { syncRepositoryName = (event.currentTarget as HTMLInputElement).value; });
+  root.querySelectorAll<HTMLButtonElement>("[data-provider-action]").forEach(button => button.addEventListener("click", async () => {
+    if (syncBusy) return;
+    const action = button.dataset.providerAction;
+    syncBusy = true; syncError = "";
+    const tokenInput = root.querySelector<HTMLInputElement>("#sync-provider-token");
+    const token = tokenInput?.value ?? "";
+    if (tokenInput) tokenInput.value = "";
+    render();
+    try {
+      const common = { provider: syncProvider, apiBase: syncApiBase || null, namespace: syncNamespace || null, credentialEntry: syncRemoteName };
+      if (action === "load") {
+        if (!token) throw new Error(t("status.sync.tokenRequired"));
+        syncRepositories = await invoke<SyncRepositoryChoice[]>("git_sync_provider_repositories", { ...common, token });
+        if (!syncRepositories.length) syncError = t("status.sync.noRepos");
+      } else if (action === "create") {
+        if (!token) throw new Error(t("status.sync.tokenRequired"));
+        await invoke("git_sync_provider_create_private", { ...common, token, remoteName: syncRemoteName, repositoryName: syncRepositoryName });
+        syncRepositories = [];
+        await refreshGitSyncState();
+      } else if (action === "use") {
+        const index = Number(root.querySelector<HTMLSelectElement>("#sync-repository-choice")?.value ?? 0);
+        const selected = syncRepositories[index];
+        if (!selected || !selected.private) throw new Error(t("status.sync.privateOnly"));
+        await invoke("git_sync_provider_add_existing", { ...common, remoteName: syncRemoteName, cloneUrl: selected.cloneUrl });
+        syncRepositories = [];
+        await refreshGitSyncState();
+      }
+    } catch (error) { syncError = String(error); }
+    finally { syncBusy = false; render(); }
+  }));
+  root.querySelector<HTMLFormElement>("#sync-remote-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = new FormData(form);
+    const secretInput = form.elements.namedItem("secret") as HTMLInputElement;
+    const secret = secretInput.value;
+    secretInput.value = "";
+    syncBusy = true; syncError = ""; render();
+    try {
+      await invoke("git_sync_add_remote", { name: String(data.get("name") ?? ""), url: String(data.get("url") ?? ""), secret: secret || null, privateConfirmed: data.get("privateConfirmed") === "on" });
+      await refreshGitSyncState();
+    } catch (error) { syncError = String(error); await refreshGitSyncState(); }
+    finally { syncBusy = false; render(); }
+  });
+  root.querySelector<HTMLInputElement>("#sync-network-enabled")?.addEventListener("change", async (event) => {
+    const enabled = (event.currentTarget as HTMLInputElement).checked;
+    try {
+      await invoke("git_sync_set_network_enabled", { enabled });
+      if (syncStatus) syncStatus.networkSyncEnabled = enabled;
+    } catch (error) { syncError = String(error); }
+    render();
+  });
+  root.querySelectorAll<HTMLButtonElement>("[data-sync-action]").forEach((button) => button.addEventListener("click", () => {
+    void runGitSync(button.dataset.syncAction as "backup" | "sync" | "remove" | "retry");
+  }));
+  root.querySelectorAll<HTMLButtonElement>("[data-sync-restore]").forEach((button) => button.addEventListener("click", async () => {
+    if (!await confirmAction(t("confirm.sync.restore"))) return;
+    syncBusy = true; syncError = ""; render();
+    try {
+      await invoke("git_sync_restore", { commitId: button.dataset.syncRestore });
+      await refreshGitSyncState();
+    } catch (error) { syncError = String(error); await refreshGitSyncState(); }
+    finally { syncBusy = false; render(); }
   }));
   root.querySelectorAll<HTMLSelectElement>("select[data-key]").forEach((element) => element.addEventListener("change", () => {
     const key = element.dataset.key!;
@@ -920,7 +1059,8 @@ async function start() {
     if (statsResult.status === "fulfilled") statsReport = statsResult.value;
     rememberLoadedValues();
     const savedPage = localStorage.getItem("wowtype.settings.page") as SettingsPage | null;
-    if (savedPage && ["candidates", "input", "appearance", "emoji", "voice", "words", "stats"].includes(savedPage)) currentPage = savedPage;
+    if (savedPage && ["candidates", "input", "appearance", "emoji", "voice", "words", "stats", "sync"].includes(savedPage)) currentPage = savedPage;
+    await refreshGitSyncState();
     installCloseGuard();
     render();
   } catch {
