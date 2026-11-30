@@ -67,6 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert!(with_tombstone.words.values().any(|word| word.deleted));
 
+    drop(device_b);
+    drop(device_a);
+    drop(_bare);
     fs::remove_dir_all(root)?;
     println!("native Git backup, two-device merge, history and deletion tombstone passed");
     Ok(())
