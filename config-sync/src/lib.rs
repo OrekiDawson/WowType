@@ -633,12 +633,10 @@ fn signature() -> Result<Signature<'static>> {
 
 fn validate_remote_url(url: &str) -> Result<()> {
     if let Some((scheme, rest)) = url.split_once("://") {
-        if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
-            let authority = rest.split('/').next().unwrap_or_default();
-            if let Some((userinfo, _)) = authority.rsplit_once('@') {
-                if userinfo.contains(':') || authority.matches('@').count() > 1 {
-                    return Err(SyncError::CredentialsInUrl);
-                }
+        let authority = rest.split('/').next().unwrap_or_default();
+        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+            if userinfo.contains(':') || authority.matches('@').count() > 1 {
+                return Err(SyncError::CredentialsInUrl);
             }
         }
         if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
