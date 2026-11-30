@@ -5,12 +5,18 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 use serde_json::Value;
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+use wowtype_config_sync::{providers::{ProviderAdapter, ProviderAdapterSet, RepositoryChoice}, BackupRepository, HistoryEntry, LocalWord, ProviderKind, SyncDocument};
 
 static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static SYNC_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+static STOP_BACKGROUND_SYNC: AtomicBool = AtomicBool::new(false);
+const AUTO_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -587,12 +593,638 @@ fn platform_name() -> &'static str {
     env::consts::OS
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
+struct SyncPreferences {
+    network_sync_enabled: bool,
+    automatic_sync_enabled: bool,
+    remote_name: Option<String>,
+    last_sync_at_ms: Option<u64>,
+    last_sync_error: Option<String>,
+}
+
+impl Default for SyncPreferences {
+    fn default() -> Self {
+        Self {
+            network_sync_enabled: false,
+            automatic_sync_enabled: false,
+            remote_name: None,
+            last_sync_at_ms: None,
+            last_sync_error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncStatus {
+    network_sync_enabled: bool,
+    automatic_sync_enabled: bool,
+    remote_name: Option<String>,
+    last_sync_at_ms: Option<u64>,
+    last_sync_error: Option<String>,
+    local_backup_path: String,
+    latest_backup: Option<HistoryEntry>,
+}
+
+fn sync_repository_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("git-sync"))
+}
+
+fn sync_preferences_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?
+        .join("git-sync.json"))
+}
+
+fn load_sync_preferences(app: &AppHandle) -> Result<SyncPreferences, String> {
+    let path = sync_preferences_path(app)?;
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(SyncPreferences::default())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn save_sync_preferences(app: &AppHandle, value: &SyncPreferences) -> Result<(), String> {
+    let path = sync_preferences_path(app)?;
+    let parent = path.parent().ok_or("Sync preference path has no parent")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    serde_json::to_writer(&mut staged, value).map_err(|error| error.to_string())?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    staged
+        .persist(path)
+        .map_err(|error| error.error.to_string())?;
+    Ok(())
+}
+
+const SYNCABLE_SETTINGS: &[&str] = &[
+    "CandidateLayout",
+    "PageSize",
+    "CandidateFontSize",
+    "ArrowKeys",
+    "PageKeysMinusEqual",
+    "PageKeysBracket",
+    "PageKeysCommaPeriod",
+    "PageKeysTab",
+    "SelectKeys",
+    "PickChar",
+    "Association",
+    "InputScheme",
+    "ShuangpinScheme",
+    "ShuangpinShowKeys",
+    "ShuangpinAbbrev",
+    "WubiAutoCommit",
+    "WubiHint",
+    "ShiftToggle",
+    "InitialMode",
+    "WindowMode",
+    "Traditional",
+    "PunctuationStyle",
+    "Fuzzy",
+    "FuzzyZh",
+    "FuzzyCh",
+    "FuzzySh",
+    "FuzzyNL",
+    "FuzzyFH",
+    "FuzzyRL",
+    "FuzzyAn",
+    "FuzzyEn",
+    "FuzzyIn",
+    "FuzzyIan",
+    "FuzzyUan",
+    "FuzzyUn",
+    "FuzzyAnAi",
+    "FuzzyHuangWang",
+    "FuzzyUnIong",
+    "FuzzyEngOng",
+    "TypoCorrection",
+    "RareExtChars",
+    "InlineSpaceSeparator",
+    "EmojiSuggest",
+    "EmojiKey",
+    "Voice",
+    "VoiceKey",
+    "VoiceSilenceTimeout",
+    "VoiceCopy",
+    "TypingStats",
+    "SettingsTheme",
+    "SettingsAccent",
+];
+
+fn local_sync_document(repo: &BackupRepository) -> Result<SyncDocument, String> {
+    let previous = repo
+        .latest()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_else(SyncDocument::empty);
+    let config = read_top_level(&config_path()?)?;
+    let mut settings = BTreeMap::new();
+    for key in SYNCABLE_SETTINGS {
+        if let Some(value) = config.get(*key) {
+            settings.insert((*key).to_owned(), Value::String(value.clone()));
+        }
+    }
+    let words = load_custom_words()?
+        .into_iter()
+        .map(|word| LocalWord {
+            code: word.code,
+            word: word.word,
+            frequency: 1,
+        })
+        .collect::<Vec<_>>();
+    previous
+        .reconcile_local(
+            settings,
+            &words,
+            repo.device_id(),
+            wowtype_config_sync::now_ms().map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())
+}
+
+fn apply_sync_document(document: &SyncDocument) -> Result<(), String> {
+    document.validate().map_err(|error| error.to_string())?;
+    let mut updates = BTreeMap::new();
+    for (key, setting) in &document.settings {
+        if !SYNCABLE_SETTINGS.contains(&key.as_str()) {
+            continue;
+        }
+        let Some(value) = setting.value.as_str() else {
+            continue;
+        };
+        validate_synced_setting(key, value)?;
+        updates.insert(key.clone(), value.to_owned());
+    }
+    let words = document
+        .active_words()
+        .into_iter()
+        .map(|word| CustomWord {
+            code: word.code,
+            word: word.word,
+        })
+        .collect();
+    save_custom_words(words)?;
+    if !updates.is_empty() {
+        write_updates(&config_path()?, &updates)?;
+    }
+    reload_input_method_config();
+    Ok(())
+}
+
+fn validate_synced_setting(key: &str, value: &str) -> Result<(), String> {
+    let choices: Option<&[&str]> = match key {
+        "CandidateLayout" => Some(&["Horizontal", "Vertical"]),
+        "ArrowKeys" => Some(&["Candidates", "Caret"]),
+        "SelectKeys" => Some(&["Off", "Semicolon", "SemicolonQuote"]),
+        "SettingsTheme" => Some(&["System", "Light", "Dark"]),
+        "SettingsAccent" => Some(&["Green", "Blue", "Purple", "Orange", "Pink"]),
+        "InputScheme" => Some(&["Quanpin", "Shuangpin", "Wubi86"]),
+        "ShuangpinScheme" => Some(&[
+            "Ziranma",
+            "Xiaohe",
+            "Microsoft",
+            "Sogou",
+            "ABC",
+            "Ziguang",
+            "PinyinJiajia",
+        ]),
+        "ShiftToggle" => Some(&["Both", "Left", "Right", "Off"]),
+        "InitialMode" => Some(&["Chinese", "English", "Last"]),
+        "WindowMode" => Some(&["Same", "Chinese", "English"]),
+        "PunctuationStyle" => Some(&["Fullwidth", "Halfwidth"]),
+        _ => None,
+    };
+    if let Some(choices) = choices {
+        if !choices.contains(&value) {
+            return Err(format!("Remote backup contains an invalid value for {key}"));
+        }
+    } else if matches!(
+        key,
+        "PageKeysMinusEqual"
+            | "PageKeysBracket"
+            | "PageKeysCommaPeriod"
+            | "PageKeysTab"
+            | "PickChar"
+            | "Association"
+            | "ShuangpinShowKeys"
+            | "ShuangpinAbbrev"
+            | "WubiAutoCommit"
+            | "WubiHint"
+            | "Traditional"
+            | "Fuzzy"
+            | "FuzzyZh"
+            | "FuzzyCh"
+            | "FuzzySh"
+            | "FuzzyNL"
+            | "FuzzyFH"
+            | "FuzzyRL"
+            | "FuzzyAn"
+            | "FuzzyEn"
+            | "FuzzyIn"
+            | "FuzzyIan"
+            | "FuzzyUan"
+            | "FuzzyUn"
+            | "FuzzyAnAi"
+            | "FuzzyHuangWang"
+            | "FuzzyUnIong"
+            | "FuzzyEngOng"
+            | "TypoCorrection"
+            | "RareExtChars"
+            | "InlineSpaceSeparator"
+            | "EmojiSuggest"
+            | "Voice"
+            | "VoiceCopy"
+            | "TypingStats"
+    ) {
+        if !matches!(value, "True" | "False") {
+            return Err(format!("Remote backup contains an invalid value for {key}"));
+        }
+    } else if key == "PageSize" {
+        let number = value
+            .parse::<u8>()
+            .map_err(|_| "Remote backup contains an invalid candidate count")?;
+        if !(3..=9).contains(&number) {
+            return Err("Remote backup contains an invalid candidate count".into());
+        }
+    } else if key == "CandidateFontSize" {
+        let number = value
+            .parse::<u8>()
+            .map_err(|_| "Remote backup contains an invalid candidate font size")?;
+        if !(10..=40).contains(&number) {
+            return Err("Remote backup contains an invalid candidate font size".into());
+        }
+    } else if key == "VoiceSilenceTimeout" {
+        if value
+            .parse::<u32>()
+            .map(|number| number > 60_000)
+            .unwrap_or(true)
+        {
+            return Err("Remote backup contains an invalid voice timeout".into());
+        }
+    } else if matches!(key, "EmojiKey" | "VoiceKey") {
+        if value.len() > 64
+            || !value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || "_+.-".contains(ch))
+        {
+            return Err(format!(
+                "Remote backup contains an invalid shortcut for {key}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn git_sync_status(app: AppHandle) -> Result<SyncStatus, String> {
+    let preferences = load_sync_preferences(&app)?;
+    let path = sync_repository_path(&app)?;
+    let latest_backup = if path.join(".git").exists() {
+        BackupRepository::open(&path)
+            .map_err(|error| error.to_string())?
+            .history(1)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .next()
+    } else {
+        None
+    };
+    Ok(SyncStatus {
+        network_sync_enabled: preferences.network_sync_enabled,
+        automatic_sync_enabled: preferences.automatic_sync_enabled,
+        remote_name: preferences.remote_name,
+        last_sync_at_ms: preferences.last_sync_at_ms,
+        last_sync_error: preferences.last_sync_error,
+        local_backup_path: path.to_string_lossy().into_owned(),
+        latest_backup,
+    })
+}
+
+#[tauri::command]
+fn git_sync_backup_now(app: AppHandle) -> Result<HistoryEntry, String> {
+    let path = sync_repository_path(&app)?;
+    let repo = BackupRepository::open(&path).map_err(|error| error.to_string())?;
+    let document = local_sync_document(&repo)?;
+    repo.snapshot(document, "Local WowType backup")
+        .map_err(|error| error.to_string())?;
+    repo.history(1)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Backup was created but could not be read".into())
+}
+
+#[tauri::command]
+fn git_sync_add_remote(
+    app: AppHandle,
+    name: String,
+    url: String,
+    secret: Option<String>,
+    private_confirmed: bool,
+) -> Result<(), String> {
+    let path = sync_repository_path(&app)?;
+    let repo = BackupRepository::open(&path).map_err(|error| error.to_string())?;
+    repo.add_remote(&name, &url, private_confirmed)
+        .map_err(|error| error.to_string())?;
+    if let Some(secret) = secret.filter(|secret| !secret.is_empty()) {
+        repo.save_secret(&name, &secret)
+            .map_err(|error| error.to_string())?;
+    }
+    let mut preferences = load_sync_preferences(&app)?;
+    preferences.remote_name = Some(name);
+    save_sync_preferences(&app, &preferences)
+}
+
+#[tauri::command]
+fn git_sync_set_network_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut preferences = load_sync_preferences(&app)?;
+    preferences.network_sync_enabled = enabled;
+    if !enabled {
+        preferences.automatic_sync_enabled = false;
+    }
+    save_sync_preferences(&app, &preferences)
+}
+
+#[tauri::command]
+fn git_sync_set_automatic_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut preferences = load_sync_preferences(&app)?;
+    if enabled && (!preferences.network_sync_enabled || preferences.remote_name.is_none()) {
+        return Err("Enable network sync and connect a remote before enabling automatic sync".into());
+    }
+    preferences.automatic_sync_enabled = enabled;
+    save_sync_preferences(&app, &preferences)
+}
+
+fn synchronize_remote(app: &AppHandle) -> Result<HistoryEntry, String> {
+    let preferences = load_sync_preferences(&app)?;
+    if !preferences.network_sync_enabled {
+        return Err("Network sync is turned off".into());
+    }
+    let name = preferences
+        .remote_name
+        .ok_or("Choose a remote repository first")?;
+    let path = sync_repository_path(&app)?;
+    let repo = BackupRepository::open(&path).map_err(|error| error.to_string())?;
+    let local = local_sync_document(&repo)?;
+    repo.snapshot(local, "Before synchronization")
+        .map_err(|error| error.to_string())?;
+    repo.synchronize(&name, preferences.network_sync_enabled)
+        .map_err(|error| error.to_string())?;
+    let merged = repo
+        .latest()
+        .map_err(|error| error.to_string())?
+        .ok_or("Remote returned no WowType backup")?;
+    apply_sync_document(&merged)?;
+    let entry = repo.history(1)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Sync completed but history could not be read".to_owned())?;
+    let mut preferences = load_sync_preferences(app)?;
+    preferences.last_sync_at_ms = Some(
+        wowtype_config_sync::now_ms().map_err(|error| error.to_string())?,
+    );
+    preferences.last_sync_error = None;
+    save_sync_preferences(app, &preferences)?;
+    Ok(entry)
+}
+
+#[tauri::command]
+fn git_sync_now(app: AppHandle) -> Result<HistoryEntry, String> {
+    let _guard = SYNC_OPERATION_LOCK
+        .lock()
+        .map_err(|_| "Sync operation is unavailable")?;
+    match synchronize_remote(&app) {
+        Ok(entry) => Ok(entry),
+        Err(error) => {
+            if let Ok(mut preferences) = load_sync_preferences(&app) {
+                preferences.last_sync_error = Some(error.clone());
+                let _ = save_sync_preferences(&app, &preferences);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn start_background_sync(app: AppHandle) {
+    thread::spawn(move || {
+        let mut last_attempt = Instant::now()
+            .checked_sub(AUTO_SYNC_INTERVAL)
+            .unwrap_or_else(Instant::now);
+        while !STOP_BACKGROUND_SYNC.load(Ordering::Relaxed) {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(30) {
+                if STOP_BACKGROUND_SYNC.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+            let Ok(preferences) = load_sync_preferences(&app) else {
+                continue;
+            };
+            if !preferences.network_sync_enabled || !preferences.automatic_sync_enabled {
+                continue;
+            }
+            if last_attempt.elapsed() < AUTO_SYNC_INTERVAL {
+                continue;
+            }
+            let Ok(_guard) = SYNC_OPERATION_LOCK.try_lock() else {
+                continue;
+            };
+            last_attempt = Instant::now();
+            if let Err(error) = synchronize_remote(&app) {
+                if let Ok(mut preferences) = load_sync_preferences(&app) {
+                    preferences.last_sync_error = Some(error);
+                    let _ = save_sync_preferences(&app, &preferences);
+                }
+            }
+        }
+    });
+}
+
+#[tauri::command]
+fn git_sync_history(app: AppHandle, limit: usize) -> Result<Vec<HistoryEntry>, String> {
+    let path = sync_repository_path(&app)?;
+    if !path.join(".git").exists() {
+        return Ok(Vec::new());
+    }
+    BackupRepository::open(path)
+        .map_err(|error| error.to_string())?
+        .history(limit.min(100))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn git_sync_restore(app: AppHandle, commit_id: String) -> Result<HistoryEntry, String> {
+    let path = sync_repository_path(&app)?;
+    let repo = BackupRepository::open(path).map_err(|error| error.to_string())?;
+    let current = local_sync_document(&repo)?;
+    repo.restore(&commit_id, current)
+        .map_err(|error| error.to_string())?;
+    let restored = repo
+        .latest()
+        .map_err(|error| error.to_string())?
+        .ok_or("Selected backup could not be read")?;
+    apply_sync_document(&restored)?;
+    repo.history(1)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Restore completed but history could not be read".into())
+}
+
+#[tauri::command]
+fn git_sync_remove_remote(app: AppHandle, name: String) -> Result<(), String> {
+    let path = sync_repository_path(&app)?;
+    let repo = BackupRepository::open(path).map_err(|error| error.to_string())?;
+    repo.remove_remote(&name)
+        .map_err(|error| error.to_string())?;
+    let mut preferences = load_sync_preferences(&app)?;
+    if preferences.remote_name.as_deref() == Some(&name) {
+        preferences.remote_name = None;
+        preferences.network_sync_enabled = false;
+        preferences.automatic_sync_enabled = false;
+    }
+    save_sync_preferences(&app, &preferences)
+}
+
+fn create_provider_adapter(
+    kind: &str,
+    api_base: Option<&str>,
+    namespace: Option<&str>,
+) -> Result<ProviderAdapterSet, String> {
+    let provider = match kind {
+        "github" => ProviderKind::Github,
+        "gitee" => ProviderKind::Gitee,
+        "gitlab" => ProviderKind::Gitlab,
+        "gitea" => ProviderKind::Gitea,
+        "forgejo" => ProviderKind::Forgejo,
+        "bitbucket" => ProviderKind::Bitbucket,
+        _ => return Err("Choose a supported Git service".into()),
+    };
+    let api_base = api_base.filter(|value| !value.trim().is_empty());
+    if let Some(api_base) = api_base {
+        if !api_base.starts_with("https://")
+            && !api_base.starts_with("http://localhost")
+            && !api_base.starts_with("http://127.0.0.1")
+        {
+            return Err("Provider API addresses must use HTTPS".into());
+        }
+    }
+    if provider == ProviderKind::Bitbucket && api_base.is_none() && namespace.is_none() {
+        return Err("Enter a Bitbucket workspace".into());
+    }
+    ProviderAdapterSet::new(provider, api_base, namespace)
+        .ok_or_else(|| "Enter the service API address when required".into())
+}
+
+#[tauri::command]
+fn git_sync_provider_repositories(
+    app: AppHandle,
+    provider: String,
+    api_base: Option<String>,
+    namespace: Option<String>,
+    credential_entry: String,
+    token: String,
+) -> Result<Vec<RepositoryChoice>, String> {
+    let adapter = create_provider_adapter(&provider, api_base.as_deref(), namespace.as_deref())?;
+    let repo =
+        BackupRepository::open(sync_repository_path(&app)?).map_err(|error| error.to_string())?;
+    repo.save_secret(&credential_entry, &token)
+        .map_err(|error| error.to_string())?;
+    adapter
+        .list_repositories(&credential_entry, namespace.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn git_sync_provider_create_private(
+    app: AppHandle,
+    provider: String,
+    api_base: Option<String>,
+    namespace: Option<String>,
+    credential_entry: String,
+    token: String,
+    remote_name: String,
+    repository_name: String,
+) -> Result<RepositoryChoice, String> {
+    if credential_entry != remote_name {
+        return Err("Use the same name for the provider credential and remote".into());
+    }
+    let adapter = create_provider_adapter(&provider, api_base.as_deref(), namespace.as_deref())?;
+    let git =
+        BackupRepository::open(sync_repository_path(&app)?).map_err(|error| error.to_string())?;
+    git.save_secret(&credential_entry, &token)
+        .map_err(|error| error.to_string())?;
+    let repository = adapter
+        .create_private_repository(&credential_entry, namespace.as_deref(), &repository_name)
+        .map_err(|error| error.to_string())?;
+    if !repository.private {
+        return Err("The provider did not confirm a private repository".into());
+    }
+    git.save_secret(&remote_name, &token)
+        .map_err(|error| error.to_string())?;
+    git.add_remote(&remote_name, &repository.clone_url, true)
+        .map_err(|error| error.to_string())?;
+    let mut preferences = load_sync_preferences(&app)?;
+    preferences.remote_name = Some(remote_name);
+    save_sync_preferences(&app, &preferences)?;
+    Ok(repository)
+}
+
+#[tauri::command]
+fn git_sync_provider_add_existing(
+    app: AppHandle,
+    provider: String,
+    api_base: Option<String>,
+    namespace: Option<String>,
+    credential_entry: String,
+    remote_name: String,
+    clone_url: String,
+) -> Result<(), String> {
+    if credential_entry != remote_name {
+        return Err("Use the same name for the provider credential and remote".into());
+    }
+    let adapter = create_provider_adapter(&provider, api_base.as_deref(), namespace.as_deref())?;
+    let repositories = adapter
+        .list_repositories(&credential_entry, namespace.as_deref())
+        .map_err(|error| error.to_string())?;
+    let selected = repositories
+        .iter()
+        .find(|repository| repository.private && repository.clone_url == clone_url)
+        .ok_or("Choose a private repository from the refreshed service list")?;
+    let git =
+        BackupRepository::open(sync_repository_path(&app)?).map_err(|error| error.to_string())?;
+    git.add_remote(&remote_name, &selected.clone_url, true)
+        .map_err(|error| error.to_string())?;
+    git.copy_secret(&credential_entry, &remote_name)
+        .map_err(|error| error.to_string())?;
+    let mut preferences = load_sync_preferences(&app)?;
+    preferences.remote_name = Some(remote_name);
+    save_sync_preferences(&app, &preferences)
+}
+
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window.set_decorations(cfg!(target_os = "macos"))?;
             }
+            start_background_sync(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -603,8 +1235,25 @@ fn main() {
             save_custom_words,
             load_stats,
             clear_stats,
-            platform_name
+            platform_name,
+            git_sync_status,
+            git_sync_backup_now,
+            git_sync_add_remote,
+            git_sync_set_network_enabled,
+            git_sync_set_automatic_enabled,
+            git_sync_now,
+            git_sync_history,
+            git_sync_restore,
+            git_sync_remove_remote,
+            git_sync_provider_repositories,
+            git_sync_provider_create_private,
+            git_sync_provider_add_existing
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start WowType Settings");
+        .build(tauri::generate_context!())
+        .expect("failed to build WowType Settings");
+    app.run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                STOP_BACKGROUND_SYNC.store(true, Ordering::Relaxed);
+            }
+        });
 }
