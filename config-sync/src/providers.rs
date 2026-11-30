@@ -267,7 +267,7 @@ impl ApiProvider {
         })
     }
 
-    fn repo_choice(&self, value: &Value) -> Result<RepositoryChoice> {
+    fn repo_choice(&self, value: &Value, username: Option<&str>) -> Result<RepositoryChoice> {
         let name = value
             .get("full_name")
             .or_else(|| value.get("path_with_namespace"))
@@ -311,9 +311,27 @@ impl ApiProvider {
         }
         Ok(RepositoryChoice {
             name,
-            clone_url: self.git_clone_url(&clone_url),
+            clone_url: self.git_clone_url(&clone_url, username),
             private,
         })
+    }
+
+    fn git_username(&self, client: &Client, token: &str) -> Result<Option<String>> {
+        if self.kind != ProviderKind::Gitee {
+            return Ok(None);
+        }
+        let account = self.send_json(client.get(format!("{}/user", self.api_base)), token)?;
+        account
+            .get("login")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .map(Some)
+            .ok_or_else(|| {
+                SyncError::Provider(
+                    "Gitee did not return the account name needed for Git over HTTPS".into(),
+                )
+            })
     }
 
     fn namespace(&self, requested: Option<&str>) -> Option<String> {
@@ -322,10 +340,10 @@ impl ApiProvider {
             .or_else(|| self.workspace.clone())
     }
 
-    fn git_clone_url(&self, url: &str) -> String {
+    fn git_clone_url(&self, url: &str, account_username: Option<&str>) -> String {
         let username = match self.kind {
             ProviderKind::Github => "x-access-token",
-            ProviderKind::Gitee => "oauth2",
+            ProviderKind::Gitee => account_username.unwrap_or("oauth2"),
             ProviderKind::Gitlab => "oauth2",
             ProviderKind::Gitea | ProviderKind::Forgejo => "token",
             ProviderKind::Bitbucket => "x-token-auth",
@@ -388,6 +406,7 @@ impl ProviderAdapter for ApiProvider {
             }
         };
         let value = self.send_json(client.get(format!("{}{path}", self.api_base)), &token)?;
+        let git_username = self.git_username(&client, &token)?;
         let values = value
             .as_array()
             .or_else(|| value.get("values").and_then(Value::as_array))
@@ -395,7 +414,7 @@ impl ProviderAdapter for ApiProvider {
             .unwrap_or_default();
         Ok(values
             .iter()
-            .filter_map(|item| self.repo_choice(item).ok())
+            .filter_map(|item| self.repo_choice(item, git_username.as_deref()).ok())
             .filter(|repo| repo.private)
             .collect())
     }
@@ -451,7 +470,8 @@ impl ProviderAdapter for ApiProvider {
             client.post(format!("{}{path}", self.api_base)).json(&body),
             &token,
         )?;
-        let repository = self.repo_choice(&created)?;
+        let git_username = self.git_username(&client, &token)?;
+        let repository = self.repo_choice(&created, git_username.as_deref())?;
         if !repository.private {
             return Err(SyncError::Provider(
                 "provider did not confirm that the repository is private".into(),
