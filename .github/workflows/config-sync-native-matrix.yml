@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 49efa3736a1c7d9fb443e1d3f4145ad41e5fb2f1
+          ref: 1b63d639a2a9b161f1c701136472705d38f27f3b
           path: product
 
       - name: Assert native architecture
