@@ -2,6 +2,7 @@ name: Shared settings UI stage check
 on:
   push:
     branches: [test/ui-screenshot-capture]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
