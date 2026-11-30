@@ -2,7 +2,7 @@
 //! owned by the shared libgit2 engine in the parent module.
 
 use crate::{CredentialStore, ProviderKind, Result, SyncError};
-use reqwest::blocking::Client;
+use reqwest::{blocking::Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -334,6 +334,21 @@ impl ApiProvider {
             })
     }
 
+    fn gitlab_namespace_id(&self, client: &Client, token: &str, namespace: &str) -> Result<u64> {
+        let mut url = Url::parse(&format!("{}/", self.api_base))
+            .map_err(|_| SyncError::Provider("invalid GitLab API address".into()))?;
+        url.path_segments_mut()
+            .map_err(|_| SyncError::Provider("invalid GitLab API address".into()))?
+            .pop_if_empty()
+            .push("groups")
+            .push(namespace);
+        let group = self.send_json(client.get(url), token)?;
+        group
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| SyncError::Provider("GitLab did not return the selected group".into()))
+    }
+
     fn namespace(&self, requested: Option<&str>) -> Option<String> {
         requested
             .map(str::to_owned)
@@ -385,7 +400,10 @@ impl ProviderAdapter for ApiProvider {
                 Some(owner) => format!("/orgs/{owner}/repos?per_page=100"),
                 None => "/user/repos?per_page=100".into(),
             },
-            ProviderKind::Gitee => "/user/repos?per_page=100".into(),
+            ProviderKind::Gitee => match self.namespace(namespace) {
+                Some(owner) => format!("/orgs/{owner}/repos?per_page=100"),
+                None => "/user/repos?per_page=100".into(),
+            },
             ProviderKind::Gitlab => {
                 "/projects?membership=true&visibility=private&per_page=100".into()
             }
@@ -439,11 +457,24 @@ impl ProviderAdapter for ApiProvider {
                 ),
                 None => ("/user/repos".into(), json!({"name": name, "private": true})),
             },
-            ProviderKind::Gitee => ("/user/repos".into(), json!({"name": name, "private": true})),
-            ProviderKind::Gitlab => (
-                "/projects".into(),
-                json!({"name": name, "visibility": "private"}),
-            ),
+            ProviderKind::Gitee => match self.namespace(namespace) {
+                Some(owner) => (
+                    format!("/orgs/{owner}/repos"),
+                    json!({"name": name, "private": true}),
+                ),
+                None => ("/user/repos".into(), json!({"name": name, "private": true})),
+            },
+            ProviderKind::Gitlab => {
+                let namespace_id = self
+                    .namespace(namespace)
+                    .map(|namespace| self.gitlab_namespace_id(&client, &token, &namespace))
+                    .transpose()?;
+                let mut body = json!({"name": name, "visibility": "private"});
+                if let Some(namespace_id) = namespace_id {
+                    body["namespace_id"] = json!(namespace_id);
+                }
+                ("/projects".into(), body)
+            }
             ProviderKind::Gitea | ProviderKind::Forgejo => match self.namespace(namespace) {
                 Some(owner) => (
                     format!("/orgs/{owner}/repos"),

@@ -47,6 +47,8 @@ stdenv.mkDerivation {
       ../voice
       ../voice-daemon
       ../sync
+      ../config-sync
+      ../settings-ui/src-tauri
       ../fcitx5-addon
       ../icons
       ../themes
