@@ -242,5 +242,6 @@
   "action.sync.removeRemote": "中斷遠端儲存庫",
   "switch.sync.automatic": "自動同步",
   "help.sync.automatic": "啟用後，設定中心執行期間會每 15 分鐘同步一次。",
-  "label.sync.lastSuccess": "上次成功同步"
+  "label.sync.lastSuccess": "上次成功同步",
+  "option.sync.chooseProvider": "選擇 Git 服務"
 }

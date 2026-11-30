@@ -242,5 +242,6 @@
   "action.sync.removeRemote": "Disconnect remote",
   "switch.sync.automatic": "Sync automatically",
   "help.sync.automatic": "When enabled, WowType syncs every 15 minutes while Settings is running.",
-  "label.sync.lastSuccess": "Last successful sync"
+  "label.sync.lastSuccess": "Last successful sync",
+  "option.sync.chooseProvider": "Choose a Git service"
 }
