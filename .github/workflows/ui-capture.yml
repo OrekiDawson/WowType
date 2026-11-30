@@ -89,7 +89,7 @@ jobs:
             done
             xdotool mousemove --window "$wid" 80 126 click 1
             sleep .5
-            xdotool mousemove --window "$wid" 770 260 click 1
+            xdotool mousemove --window "$wid" 770 300 click 1
             sleep .4
             xdotool key End Return
             sleep 1
