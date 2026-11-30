@@ -1,0 +1,48 @@
+name: Windows VM installer artifact
+on:
+  push:
+    branches: [test/windows-vm-automation]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: d976341c3f02b312acf05506da9591f105eb4002
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the Windows x64 input method
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        shell: bash
+        run: |
+          cargo build --release --locked -p wowtype-core --target-dir target/windows
+          cmake -S windows -B build/windows -A x64 -DWOWTYPE_CORE_LIB="$(pwd -W)/target/windows/release/wowtype_core.lib"
+          cmake --build build/windows --config Release
+      - name: Bundle release dictionary and package installer
+        shell: bash
+        run: |
+          mkdir -p dist/data dist/windows
+          curl --fail --location --retry 3 \
+            https://github.com/Gloridust/WowType/releases/download/v0.7.14/wowtype-data-rime-ice-2026.11.11.8.tar.gz \
+            -o "$RUNNER_TEMP/wowtype-data.tar.gz"
+          tar -xzf "$RUNNER_TEMP/wowtype-data.tar.gz" -C dist/data
+          windows/package.sh dist/data build/windows/Release/wowtype.dll dist/windows
+      - name: Build the Inno Setup installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $pkg = (Get-ChildItem dist/windows -Directory -Filter '*-windows-x64').FullName
+          $version = $pkg -replace '.*WowType-(.+)-windows-x64$', '$1'
+          & $iscc /Q "/DAppVersion=$version" /DArch=x64 "/DSourceDir=$pkg" "/DOutputDir=$((Resolve-Path dist/windows).Path)" windows/installer/wowtype.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+          Get-ChildItem dist/windows/*-x64-setup.exe | Get-FileHash -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wowtype-windows-x64-install-pr348
+          path: dist/windows/*-x64-setup.exe
+          retention-days: 7
