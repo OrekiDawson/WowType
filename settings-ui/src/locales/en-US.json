@@ -239,5 +239,8 @@
   "status.sync.tokenRequired": "Enter an access token for this provider. It will be stored in your operating system credential store.",
   "status.sync.privateOnly": "Select a private repository from the refreshed provider list.",
   "status.sync.enabled": "Network sync is enabled.",
-  "action.sync.removeRemote": "Disconnect remote"
+  "action.sync.removeRemote": "Disconnect remote",
+  "switch.sync.automatic": "Sync automatically",
+  "help.sync.automatic": "When enabled, WowType syncs every 15 minutes while Settings is running.",
+  "label.sync.lastSuccess": "Last successful sync"
 }

@@ -239,5 +239,8 @@
   "status.sync.tokenRequired": "請輸入此服務商的存取權杖。權杖會儲存在作業系統的安全憑證庫。",
   "status.sync.privateOnly": "請從重新載入的服務商清單中選取私人儲存庫。",
   "status.sync.enabled": "網路同步已啟用。",
-  "action.sync.removeRemote": "中斷遠端儲存庫"
+  "action.sync.removeRemote": "中斷遠端儲存庫",
+  "switch.sync.automatic": "自動同步",
+  "help.sync.automatic": "啟用後，設定中心執行期間會每 15 分鐘同步一次。",
+  "label.sync.lastSuccess": "上次成功同步"
 }
