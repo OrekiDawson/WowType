@@ -87,14 +87,30 @@ jobs:
               sleep .35
               import -window "$wid" "artifacts/linux/${page}-light-en-US-900.png"
             done
+            xdotool mousemove --window "$wid" 80 126 click 1
+            sleep .4
             xdotool mousemove --window "$wid" 520 26 click 1
             sleep .4
             import -window "$wid" artifacts/linux/language-menu-light-en-US-900.png
             xdotool key Escape
+            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 630 143 click 1
+            sleep .5
+            import -window "$wid" artifacts/linux/language-zh-Hans-900.png
+            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 630 179 click 1
+            sleep .5
+            import -window "$wid" artifacts/linux/language-zh-Hant-900.png
+            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 630 107 click 1
+            sleep .5
             xdotool mousemove --window "$wid" 420 104 click 1
             xdotool type --clearmodifiers "candidate layout"
             sleep .5
             import -window "$wid" artifacts/linux/search-results-light-en-US-900.png
+            xdotool mousemove --window "$wid" 360 153 click 1
+            sleep .5
+            import -window "$wid" artifacts/linux/search-located-setting-light-en-US-900.png
             xdotool key Escape
             xdotool mousemove --window "$wid" 80 126 click 1
             sleep .4
@@ -105,6 +121,15 @@ jobs:
             sleep .8
             grep -q "^PageSize=8$" "$1" || { cat "$1"; echo "Direct number entry did not persist PageSize"; exit 1; }
             import -window "$wid" artifacts/linux/candidates-number-entry-light-en-US-900.png
+            xdotool key Up Return
+            sleep .5
+            grep -q "^PageSize=9$" "$1" || { cat "$1"; echo "Arrow key did not persist PageSize"; exit 1; }
+            xdotool mousemove --window "$wid" 727 358 click 1
+            sleep .5
+            grep -q "^PageSize=8$" "$1" || { cat "$1"; echo "Decrease button did not persist PageSize"; exit 1; }
+            xdotool mousemove --window "$wid" 819 358 click 1
+            sleep .5
+            grep -q "^PageSize=9$" "$1" || { cat "$1"; echo "Increase button did not persist PageSize"; exit 1; }
             xdotool mousemove --window "$wid" 770 300 click 1
             sleep .4
             xdotool key End Return
