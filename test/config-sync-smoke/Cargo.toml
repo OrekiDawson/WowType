@@ -1,0 +1,11 @@
+[package]
+name = "wowtype-config-sync-smoke"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+wowtype-config-sync = { path = "../../product/config-sync" }
+git2 = "0.19"
+serde_json = "1"

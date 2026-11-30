@@ -1,0 +1,75 @@
+name: Config sync native architecture checks
+
+on:
+  push:
+    branches: [test/windows-vm-automation]
+    paths:
+      - .github/workflows/config-sync-native-matrix.yml
+      - test/config-sync-smoke/**
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-amd64
+            runner: windows-2025
+            os: windows
+          - target: linux-amd64
+            runner: ubuntu-24.04
+            os: linux
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            os: linux
+          - target: macos-arm64
+            runner: macos-15
+            os: macos
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out test harness
+        uses: actions/checkout@v4
+
+      - name: Check out exact product commit
+        uses: actions/checkout@v4
+        with:
+          repository: OrekiDawson/WowType
+          ref: abf95e5fc1d9c049f3f83ab8decae5ec016cde43
+          path: product
+
+      - name: Assert native architecture
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+          case "${{ matrix.target }}" in
+            windows-amd64|linux-amd64) rustc -vV | grep -q 'host: x86_64-' ;;
+            linux-arm64|macos-arm64) rustc -vV | grep -q 'host: aarch64-' ;;
+          esac
+
+      - name: Install Linux desktop build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libdbus-1-dev libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Check provider-independent engine and run multi-device smoke
+        shell: bash
+        run: |
+          cargo check --locked --manifest-path product/config-sync/Cargo.toml
+          cargo run --manifest-path test/config-sync-smoke/Cargo.toml
+
+      - name: Check Tauri application integration
+        working-directory: product
+        run: cargo check --locked -p wowtype-settings-ui
+
+      - name: Build shared settings frontend
+        working-directory: product/settings-ui
+        shell: bash
+        run: |
+          npm ci
+          npm run build
