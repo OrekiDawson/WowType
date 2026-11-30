@@ -92,7 +92,7 @@ jobs:
             import -window "$wid" artifacts/linux/language-menu-light-en-US-900.png
             xdotool key Escape
             xdotool mousemove --window "$wid" 420 104 click 1
-            xdotool type --clearmodifiers 'candidate layout'
+            xdotool type --clearmodifiers "candidate layout"
             sleep .5
             import -window "$wid" artifacts/linux/search-results-light-en-US-900.png
             xdotool key Escape
