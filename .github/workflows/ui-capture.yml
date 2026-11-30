@@ -144,8 +144,13 @@ jobs:
             [ -n "${wid:-}" ] || { echo "Settings app did not reopen with persisted configuration"; exit 1; }
             xdotool windowmove "$wid" 30 30
             xdotool windowsize "$wid" 900 680
-            sleep 3
-            import -window "$wid" artifacts/linux/candidates-paging-toggle-reopened-light.png
+            xdotool windowmap --sync "$wid" || true
+            xdotool windowraise "$wid" || true
+            sleep 8
+            reopened="artifacts/linux/candidates-paging-toggle-reopened-light.png"
+            import -window "$wid" "$reopened"
+            pixels=$(identify -format "%k" "$reopened")
+            [ "$pixels" -gt 100 ] || { echo "Reopened settings window did not render visible content"; exit 1; }
             kill "$app"; wait "$app" || true
             printf "CandidateLayout=Vertical\\nPageSize=7\\nSettingsTheme=Dark\\nSettingsAccent=Green\\n" > "$1"
             "$binary" & app=$!
