@@ -89,19 +89,19 @@ jobs:
             done
             xdotool mousemove --window "$wid" 80 126 click 1
             sleep .4
-            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 700 26 click 1
             sleep .4
             import -window "$wid" artifacts/linux/language-menu-light-en-US-900.png
             xdotool key Escape
-            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 700 26 click 1
             xdotool mousemove --window "$wid" 630 143 click 1
             sleep .5
             import -window "$wid" artifacts/linux/language-zh-Hans-900.png
-            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 700 26 click 1
             xdotool mousemove --window "$wid" 630 179 click 1
             sleep .5
             import -window "$wid" artifacts/linux/language-zh-Hant-900.png
-            xdotool mousemove --window "$wid" 520 26 click 1
+            xdotool mousemove --window "$wid" 700 26 click 1
             xdotool mousemove --window "$wid" 630 107 click 1
             sleep .5
             xdotool mousemove --window "$wid" 420 104 click 1
