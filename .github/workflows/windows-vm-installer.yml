@@ -26,10 +26,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/data dist/windows
+          runner_temp_posix="$(cygpath -u "$RUNNER_TEMP")"
           curl --fail --location --retry 3 \
             https://github.com/Gloridust/WowType/releases/download/v0.7.14/wowtype-data-rime-ice-2026.11.11.8.tar.gz \
-            -o "$RUNNER_TEMP/wowtype-data.tar.gz"
-          tar -xzf "$RUNNER_TEMP/wowtype-data.tar.gz" -C dist/data
+            -o "$runner_temp_posix/wowtype-data.tar.gz"
+          tar -xzf "$runner_temp_posix/wowtype-data.tar.gz" -C dist/data
           windows/package.sh dist/data build/windows/Release/wowtype.dll dist/windows
       - name: Build the Inno Setup installer
         shell: pwsh
