@@ -1,5 +1,5 @@
 use std::{collections::BTreeMap, fs};
-use wowtype_config_sync::{BackupRepository, LocalWord, SyncDocument, VersionedSetting, WordRecord};
+use wowtype_config_sync::{BackupRepository, SyncDocument, VersionedSetting, WordRecord};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join(format!("wowtype-sync-smoke-{}", std::process::id()));
@@ -61,11 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let local = BTreeMap::from([("PageSize".into(), serde_json::json!("8"))]);
     let with_tombstone = merged.reconcile_local(
         local,
-        &[LocalWord {
-            code: "nihao".into(),
-            word: "你好".into(),
-            frequency: 1,
-        }],
+        &[],
         device_b.device_id(),
         3,
     )?;
