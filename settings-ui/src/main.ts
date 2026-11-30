@@ -41,7 +41,7 @@ let syncStatus: SyncStatus | null = null;
 let syncHistory: SyncHistoryEntry[] = [];
 let syncBusy = false;
 let syncError = "";
-let syncProvider = "github";
+let syncProvider = "";
 let syncApiBase = "";
 let syncNamespace = "";
 let syncRemoteName = "wowtype";
@@ -569,13 +569,13 @@ function statsPage() {
 function syncPage() {
   const latest = syncStatus?.latestBackup;
   const providers = [["github", "GitHub"], ["gitee", "Gitee"], ["gitlab", "GitLab"], ["gitea", "Gitea"], ["forgejo", "Forgejo"], ["bitbucket", "Bitbucket"]];
-  const providerFields = `<label><span>${t("field.sync.provider")}</span><select id="sync-provider">${providers.map(([id, name]) => `<option value="${id}" ${syncProvider === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+  const providerFields = `<label><span>${t("field.sync.provider")}</span><select id="sync-provider"><option value="" disabled ${syncProvider ? "" : "selected"}>${t("option.sync.chooseProvider")}</option>${providers.map(([id, name]) => `<option value="${id}" ${syncProvider === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>
     <label><span>${t("field.sync.apiBase")}</span><input id="sync-api-base" type="url" value="${escape(syncApiBase)}" placeholder="https://git.example/api/v1" autocomplete="url"></label>
     <label><span>${t("field.sync.namespace")}</span><input id="sync-namespace" value="${escape(syncNamespace)}" autocomplete="organization"></label>
     <label><span>${t("field.sync.remoteName")}</span><input id="sync-remote-name" value="${escape(syncRemoteName)}" required maxlength="64" autocomplete="off"></label>
     <label><span>${t("field.sync.secret")}</span><input id="sync-provider-token" type="password" autocomplete="new-password"></label>
     <label><span>${t("field.sync.repositoryName")}</span><input id="sync-repository-name" value="${escape(syncRepositoryName)}" required maxlength="100" autocomplete="off"></label>
-    <div class="sync-actions"><button type="button" class="sync-secondary" data-provider-action="load" ${syncBusy ? "disabled" : ""}>${t("action.sync.loadRepos")}</button><button type="button" class="sync-primary" data-provider-action="create" ${syncBusy ? "disabled" : ""}>${t("action.sync.createPrivate")}</button></div>
+    <div class="sync-actions"><button type="button" class="sync-secondary" data-provider-action="load" ${syncBusy || !syncProvider ? "disabled" : ""}>${t("action.sync.loadRepos")}</button><button type="button" class="sync-primary" data-provider-action="create" ${syncBusy || !syncProvider ? "disabled" : ""}>${t("action.sync.createPrivate")}</button></div>
     ${syncRepositories.length ? `<label><span>${t("field.sync.repositoryName")}</span><select id="sync-repository-choice">${syncRepositories.map((repository, index) => `<option value="${index}">${escape(repository.name)}</option>`).join("")}</select></label><button type="button" class="sync-secondary" data-provider-action="use" ${syncBusy ? "disabled" : ""}>${t("action.sync.useRepo")}</button>` : ""}`;
   return `<section class="card"><h2>${icon("folder_open")}<span>${t("group.sync.localBackup")}</span></h2>
     <p class="card-intro">${escape(syncStatus?.localBackupPath ?? "")}</p>
@@ -779,7 +779,10 @@ function bind() {
     localStorage.setItem("wowtype.settings.page", currentPage);
     render();
   }));
-  root.querySelector<HTMLSelectElement>("#sync-provider")?.addEventListener("change", event => { syncProvider = (event.currentTarget as HTMLSelectElement).value; });
+  root.querySelector<HTMLSelectElement>("#sync-provider")?.addEventListener("change", event => {
+    syncProvider = (event.currentTarget as HTMLSelectElement).value;
+    root.querySelectorAll<HTMLButtonElement>("[data-provider-action]").forEach((button) => { button.disabled = !syncProvider || syncBusy; });
+  });
   root.querySelector<HTMLInputElement>("#sync-api-base")?.addEventListener("input", event => { syncApiBase = (event.currentTarget as HTMLInputElement).value; });
   root.querySelector<HTMLInputElement>("#sync-namespace")?.addEventListener("input", event => { syncNamespace = (event.currentTarget as HTMLInputElement).value; });
   root.querySelector<HTMLInputElement>("#sync-remote-name")?.addEventListener("input", event => { syncRemoteName = (event.currentTarget as HTMLInputElement).value; });
