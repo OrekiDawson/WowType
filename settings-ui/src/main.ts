@@ -20,7 +20,7 @@ type CustomWord = { code: string; word: string };
 type StatsReport = { enabled: boolean; days: Array<{date:string;chars:number;activeMs:number}>; totalChars:number; activeMs:number };
 type SettingsPage = "candidates" | "input" | "appearance" | "emoji" | "voice" | "words" | "stats" | "sync";
 type SyncHistoryEntry = { id: string; message: string; timestampSeconds: number };
-type SyncStatus = { networkSyncEnabled: boolean; remoteName: string | null; localBackupPath: string; latestBackup: SyncHistoryEntry | null };
+type SyncStatus = { networkSyncEnabled: boolean; automaticSyncEnabled: boolean; remoteName: string | null; lastSyncAtMs: number | null; lastSyncError: string | null; localBackupPath: string; latestBackup: SyncHistoryEntry | null };
 type SyncRepositoryChoice = { name: string; cloneUrl: string; private: boolean };
 
 const root = document.querySelector<HTMLElement>("#app")!;
@@ -587,6 +587,9 @@ function syncPage() {
     <p class="row-help">${t("help.sync.credentials")}</p><p class="row-help">${t("help.sync.private")}</p>
     ${syncError ? `<p class="sync-error" role="alert">${escape(syncError)} <button type="button" class="sync-link" data-sync-action="retry">${t("action.retry")}</button></p>` : ""}
     <label class="setting-row switch-row"><span class="row-copy"><span class="row-title">${t("switch.sync.network")}</span></span><span class="control-wrap"><input class="switch" id="sync-network-enabled" type="checkbox" aria-label="${t("switch.sync.network")}" ${syncStatus?.networkSyncEnabled ? "checked" : ""}><span class="switch-visual" aria-hidden="true"></span></span></label>
+    <label class="setting-row switch-row"><span class="row-copy"><span class="row-title">${t("switch.sync.automatic")}</span><span class="row-help">${t("help.sync.automatic")}</span></span><span class="control-wrap"><input class="switch" id="sync-automatic-enabled" type="checkbox" aria-label="${t("switch.sync.automatic")}" ${syncStatus?.automaticSyncEnabled ? "checked" : ""} ${!syncStatus?.networkSyncEnabled || !syncStatus?.remoteName ? "disabled" : ""}><span class="switch-visual" aria-hidden="true"></span></span></label>
+    ${syncStatus?.lastSyncAtMs ? `<p class="row-help">${t("label.sync.lastSuccess")}: ${new Date(syncStatus.lastSyncAtMs).toLocaleString(locale)}</p>` : ""}
+    ${syncStatus?.lastSyncError ? `<p class="sync-error" role="status">${escape(syncStatus.lastSyncError)}</p>` : ""}
   </section>
   <section class="card"><h2>${icon("history")}<span>${t("action.sync.history")}</span></h2>
     ${syncHistory.length ? `<div class="sync-history">${syncHistory.map((entry) => `<div class="setting-row"><span class="row-copy"><span class="row-title">${escape(entry.message)}</span><span class="row-help">${new Date(entry.timestampSeconds * 1000).toLocaleString(locale)}</span></span><button class="sync-secondary" type="button" data-sync-restore="${escape(entry.id)}">${t("action.sync.restore")}</button></div>`).join("")}</div>` : `<p class="empty-state">${t("status.sync.noHistory")}</p>`}
@@ -829,7 +832,18 @@ function bind() {
     const enabled = (event.currentTarget as HTMLInputElement).checked;
     try {
       await invoke("git_sync_set_network_enabled", { enabled });
-      if (syncStatus) syncStatus.networkSyncEnabled = enabled;
+      if (syncStatus) {
+        syncStatus.networkSyncEnabled = enabled;
+        if (!enabled) syncStatus.automaticSyncEnabled = false;
+      }
+    } catch (error) { syncError = String(error); }
+    render();
+  });
+  root.querySelector<HTMLInputElement>("#sync-automatic-enabled")?.addEventListener("change", async (event) => {
+    const enabled = (event.currentTarget as HTMLInputElement).checked;
+    try {
+      await invoke("git_sync_set_automatic_enabled", { enabled });
+      if (syncStatus) syncStatus.automaticSyncEnabled = enabled;
     } catch (error) { syncError = String(error); }
     render();
   });

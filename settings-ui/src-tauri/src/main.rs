@@ -5,13 +5,18 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use wowtype_config_sync::{providers::{ProviderAdapter, ProviderAdapterSet, RepositoryChoice}, BackupRepository, HistoryEntry, LocalWord, ProviderKind, SyncDocument};
 
 static CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
+static SYNC_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+static STOP_BACKGROUND_SYNC: AtomicBool = AtomicBool::new(false);
+const AUTO_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -590,16 +595,23 @@ fn platform_name() -> &'static str {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 struct SyncPreferences {
     network_sync_enabled: bool,
+    automatic_sync_enabled: bool,
     remote_name: Option<String>,
+    last_sync_at_ms: Option<u64>,
+    last_sync_error: Option<String>,
 }
 
 impl Default for SyncPreferences {
     fn default() -> Self {
         Self {
             network_sync_enabled: false,
+            automatic_sync_enabled: false,
             remote_name: None,
+            last_sync_at_ms: None,
+            last_sync_error: None,
         }
     }
 }
@@ -608,7 +620,10 @@ impl Default for SyncPreferences {
 #[serde(rename_all = "camelCase")]
 struct SyncStatus {
     network_sync_enabled: bool,
+    automatic_sync_enabled: bool,
     remote_name: Option<String>,
+    last_sync_at_ms: Option<u64>,
+    last_sync_error: Option<String>,
     local_backup_path: String,
     latest_backup: Option<HistoryEntry>,
 }
@@ -889,7 +904,10 @@ fn git_sync_status(app: AppHandle) -> Result<SyncStatus, String> {
     };
     Ok(SyncStatus {
         network_sync_enabled: preferences.network_sync_enabled,
+        automatic_sync_enabled: preferences.automatic_sync_enabled,
         remote_name: preferences.remote_name,
+        last_sync_at_ms: preferences.last_sync_at_ms,
+        last_sync_error: preferences.last_sync_error,
         local_backup_path: path.to_string_lossy().into_owned(),
         latest_backup,
     })
@@ -934,11 +952,23 @@ fn git_sync_add_remote(
 fn git_sync_set_network_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut preferences = load_sync_preferences(&app)?;
     preferences.network_sync_enabled = enabled;
+    if !enabled {
+        preferences.automatic_sync_enabled = false;
+    }
     save_sync_preferences(&app, &preferences)
 }
 
 #[tauri::command]
-fn git_sync_now(app: AppHandle) -> Result<HistoryEntry, String> {
+fn git_sync_set_automatic_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut preferences = load_sync_preferences(&app)?;
+    if enabled && (!preferences.network_sync_enabled || preferences.remote_name.is_none()) {
+        return Err("Enable network sync and connect a remote before enabling automatic sync".into());
+    }
+    preferences.automatic_sync_enabled = enabled;
+    save_sync_preferences(&app, &preferences)
+}
+
+fn synchronize_remote(app: &AppHandle) -> Result<HistoryEntry, String> {
     let preferences = load_sync_preferences(&app)?;
     if !preferences.network_sync_enabled {
         return Err("Network sync is turned off".into());
@@ -958,11 +988,71 @@ fn git_sync_now(app: AppHandle) -> Result<HistoryEntry, String> {
         .map_err(|error| error.to_string())?
         .ok_or("Remote returned no WowType backup")?;
     apply_sync_document(&merged)?;
-    repo.history(1)
+    let entry = repo.history(1)
         .map_err(|error| error.to_string())?
         .into_iter()
         .next()
-        .ok_or_else(|| "Sync completed but history could not be read".into())
+        .ok_or_else(|| "Sync completed but history could not be read".to_owned())?;
+    let mut preferences = load_sync_preferences(app)?;
+    preferences.last_sync_at_ms = Some(
+        wowtype_config_sync::now_ms().map_err(|error| error.to_string())?,
+    );
+    preferences.last_sync_error = None;
+    save_sync_preferences(app, &preferences)?;
+    Ok(entry)
+}
+
+#[tauri::command]
+fn git_sync_now(app: AppHandle) -> Result<HistoryEntry, String> {
+    let _guard = SYNC_OPERATION_LOCK
+        .lock()
+        .map_err(|_| "Sync operation is unavailable")?;
+    match synchronize_remote(&app) {
+        Ok(entry) => Ok(entry),
+        Err(error) => {
+            if let Ok(mut preferences) = load_sync_preferences(&app) {
+                preferences.last_sync_error = Some(error.clone());
+                let _ = save_sync_preferences(&app, &preferences);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn start_background_sync(app: AppHandle) {
+    thread::spawn(move || {
+        let mut last_attempt = Instant::now()
+            .checked_sub(AUTO_SYNC_INTERVAL)
+            .unwrap_or_else(Instant::now);
+        while !STOP_BACKGROUND_SYNC.load(Ordering::Relaxed) {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(30) {
+                if STOP_BACKGROUND_SYNC.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+            let Ok(preferences) = load_sync_preferences(&app) else {
+                continue;
+            };
+            if !preferences.network_sync_enabled || !preferences.automatic_sync_enabled {
+                continue;
+            }
+            if last_attempt.elapsed() < AUTO_SYNC_INTERVAL {
+                continue;
+            }
+            let Ok(_guard) = SYNC_OPERATION_LOCK.try_lock() else {
+                continue;
+            };
+            last_attempt = Instant::now();
+            if let Err(error) = synchronize_remote(&app) {
+                if let Ok(mut preferences) = load_sync_preferences(&app) {
+                    preferences.last_sync_error = Some(error);
+                    let _ = save_sync_preferences(&app, &preferences);
+                }
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -1006,6 +1096,7 @@ fn git_sync_remove_remote(app: AppHandle, name: String) -> Result<(), String> {
     if preferences.remote_name.as_deref() == Some(&name) {
         preferences.remote_name = None;
         preferences.network_sync_enabled = false;
+        preferences.automatic_sync_enabled = false;
     }
     save_sync_preferences(&app, &preferences)
 }
@@ -1128,11 +1219,12 @@ fn git_sync_provider_add_existing(
 
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window.set_decorations(cfg!(target_os = "macos"))?;
             }
+            start_background_sync(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1148,6 +1240,7 @@ fn main() {
             git_sync_backup_now,
             git_sync_add_remote,
             git_sync_set_network_enabled,
+            git_sync_set_automatic_enabled,
             git_sync_now,
             git_sync_history,
             git_sync_restore,
@@ -1156,6 +1249,11 @@ fn main() {
             git_sync_provider_create_private,
             git_sync_provider_add_existing
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start WowType Settings");
+        .build(tauri::generate_context!())
+        .expect("failed to build WowType Settings");
+    app.run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                STOP_BACKGROUND_SYNC.store(true, Ordering::Relaxed);
+            }
+        });
 }
