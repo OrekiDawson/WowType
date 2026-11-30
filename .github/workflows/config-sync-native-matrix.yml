@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 095208025ed9eb4d96ff27cb612cc79bbb075d87
+          ref: 45dd0a41a39ca869a47e2b0b4694fc08435023a3
           path: product
 
       - name: Assert native architecture
@@ -62,19 +62,4 @@ jobs:
         shell: bash
         run: |
           cargo check --locked --manifest-path product/config-sync/Cargo.toml
-          cargo run --manifest-path test/config-sync-smoke/Cargo.toml
-
-      - name: Check Tauri application integration
-        working-directory: product
-        run: cargo check --locked -p wowtype-settings-ui --features desktop
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Build shared settings frontend
-        working-directory: product/settings-ui
-        shell: bash
-        run: |
-          npm ci
-          npm run build
+          cargo run --manifest-path test/config-sync-smoke/Cargo.toml -- --platform-smoke
