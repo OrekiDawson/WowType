@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
+          ref: 7677f61cde7c3bf37efa052d38abb0947c7ce6c1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -70,13 +70,14 @@ jobs:
             xwininfo -id "$wid" -all | head -30
             xdotool getwindowgeometry --shell "$wid"
             import -window root artifacts/linux/shared-light-root.png
-            import -window "$wid" artifacts/linux/shared-light-900.png
-            xdotool mousemove --window "$wid" 80 293 click 1
-            sleep .5
-            import -window "$wid" artifacts/linux/custom-words-light-900.png
-            xdotool mousemove --window "$wid" 80 334 click 1
-            sleep .5
-            import -window "$wid" artifacts/linux/input-stats-light-900.png
+            for page in candidates input emoji voice custom-words input-stats; do
+              case "$page" in
+                candidates) y=126;; input) y=168;; emoji) y=210;; voice) y=252;; custom-words) y=294;; input-stats) y=336;;
+              esac
+              xdotool mousemove --window "$wid" 80 "$y" click 1
+              sleep .35
+              import -window "$wid" "artifacts/linux/${page}-light-en-US-900.png"
+            done
             xdotool mousemove --window "$wid" 80 126 click 1
             sleep .5
             xdotool mousemove --window "$wid" 770 260 click 1
@@ -92,7 +93,19 @@ jobs:
             xdotool windowmove "$wid" 30 30
             xdotool windowsize "$wid" 900 680
             sleep 8
-            import -window "$wid" artifacts/linux/shared-dark-900.png
+            for page in candidates input emoji voice custom-words input-stats; do
+              case "$page" in
+                candidates) y=126;; input) y=168;; emoji) y=210;; voice) y=252;; custom-words) y=294;; input-stats) y=336;;
+              esac
+              xdotool mousemove --window "$wid" 80 "$y" click 1
+              sleep .35
+              import -window "$wid" "artifacts/linux/${page}-dark-en-US-900.png"
+            done
+            xdotool windowsize "$wid" 620 520
+            sleep 1
+            xdotool mousemove --window "$wid" 80 126 click 1
+            sleep .35
+            import -window "$wid" artifacts/linux/candidates-dark-en-US-620.png
             kill "$app"; wait "$app" || true
           ' _ "$config"
       - uses: actions/upload-artifact@v4
@@ -113,7 +126,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
+          ref: 7677f61cde7c3bf37efa052d38abb0947c7ce6c1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -200,7 +213,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 35dc43c6017cbe25c39cff241d61d9d079528a01
+          ref: 7677f61cde7c3bf37efa052d38abb0947c7ce6c1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
