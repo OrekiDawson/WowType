@@ -8,6 +8,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _bare = git2::Repository::init_bare(&remote_path)?;
 
     let device_a = BackupRepository::open(root.join("device-a"))?;
+    assert!(device_a
+        .add_remote("bad-https", "https://user:secret@example.invalid/repo.git", true)
+        .is_err());
+    assert!(device_a
+        .add_remote("bad-ssh", "ssh://user:secret@example.invalid/repo.git", true)
+        .is_err());
+    assert!(device_a
+        .add_remote("public", "https://example.invalid/repo.git", false)
+        .is_err());
     let mut a = SyncDocument::empty();
     a.settings.insert(
         "PageSize".into(),
