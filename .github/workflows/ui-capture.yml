@@ -135,6 +135,17 @@ jobs:
             xdotool key End Return
             sleep 1
             grep -q "^CandidateLayout=Vertical$" "$1" || { cat "$1"; echo "Layout change did not reach wowtype.conf"; exit 1; }
+            xdotool mousemove --window "$wid" 813 551 click 1
+            sleep .6
+            grep -q "^PageKeysMinusEqual=False$" "$1" || { cat "$1"; echo "Paging key switch did not persist"; exit 1; }
+            kill "$app"; wait "$app" || true
+            "$binary" & app=$!
+            for i in $(seq 1 60); do wid=$(xdotool search --onlyvisible --name "WowType" 2>/dev/null | tail -1 || true); [ -n "$wid" ] && break; sleep .5; done
+            [ -n "${wid:-}" ] || { echo "Settings app did not reopen with persisted configuration"; exit 1; }
+            xdotool windowmove "$wid" 30 30
+            xdotool windowsize "$wid" 900 680
+            sleep 3
+            import -window "$wid" artifacts/linux/candidates-paging-toggle-reopened-light.png
             kill "$app"; wait "$app" || true
             printf "CandidateLayout=Vertical\\nPageSize=7\\nSettingsTheme=Dark\\nSettingsAccent=Green\\n" > "$1"
             "$binary" & app=$!
