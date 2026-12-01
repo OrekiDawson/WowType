@@ -36,4 +36,4 @@ jobs:
           mkdir -p "$RUNNER_TEMP/entry"
           cp install.ps1 "$RUNNER_TEMP/entry/"
           printf '%s\n' '#!/bin/bash' 'test "$WOWTYPE_VERSION" = v1.2.3 && test "$WOWTYPE_YES" = 1' > "$RUNNER_TEMP/entry/install.sh"
-          pwsh -NoProfile -File "$RUNNER_TEMP/entry/install.ps1" --version v1.2.3 --yes
+          WOWTYPE_INSTALL_SH="$RUNNER_TEMP/entry/install.sh" pwsh -NoProfile -File "$RUNNER_TEMP/entry/install.ps1" --version v1.2.3 --yes
