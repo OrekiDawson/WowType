@@ -17,6 +17,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'uninstall succeeded' }
           & pwsh -NoProfile -File ./install.ps1 --version
           if ($LASTEXITCODE -eq 0) { throw 'missing version succeeded' }
+          $global:LASTEXITCODE = 0
       - name: PowerShell 5.1 and CMD
         if: runner.os == 'Windows'
         shell: pwsh
@@ -27,6 +28,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CMD help failed' }
           & cmd.exe /c install.cmd --uninstall
           if ($LASTEXITCODE -eq 0) { throw 'CMD uninstall succeeded' }
+          $global:LASTEXITCODE = 0
       - name: Unix delegation
         if: runner.os != 'Windows'
         shell: bash
