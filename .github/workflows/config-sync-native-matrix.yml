@@ -2,7 +2,7 @@ name: Config sync native architecture checks
 
 on:
   push:
-    branches: [test/config-sync-95cd50b-20261201]
+    branches: [test/config-sync-bc5ee83-20261201]
     paths:
       - .github/workflows/config-sync-native-matrix.yml
       - test/config-sync-smoke/**
@@ -37,12 +37,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: OrekiDawson/WowType
-          ref: 95cd50b47f93dd6ca26ec4a2564ccd13fdf39c3e
+          ref: bc5ee83ffae4c0c071e77e1702e6c7c4eb6aa1ce
           path: product
 
       - name: Verify product commit
         shell: bash
-        run: test "$(git -C product rev-parse HEAD)" = 95cd50b47f93dd6ca26ec4a2564ccd13fdf39c3e
+        run: test "$(git -C product rev-parse HEAD)" = bc5ee83ffae4c0c071e77e1702e6c7c4eb6aa1ce
 
       - name: Assert native architecture
         shell: bash
