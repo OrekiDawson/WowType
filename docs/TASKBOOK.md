@@ -44,7 +44,7 @@
 
 **支持范围不等于持续测试范围。相同桌面环境、相同显示协议、相同行为路径只选一个代表性系统测试。** 禁止发行版 × 发行版版本 × 架构 × 桌面环境全排列测试。不同桌面环境版本只有已知存在实际协议/API 差异时才补专项验证。精简测试不等于删减安装支持、发行包或兼容代码。
 
-保留现有 Linux 支持：Ubuntu 22.04/24.04/26.04、Debian 13、deepin 23/25、统信 UOS V25、Fedora、Arch 及衍生版、NixOS、openSUSE Tumbleweed，以及现有源码安装路径；实际架构和依赖限制沿用真实支持边界。Windows、macOS 保留现有支持范围。不得为了简化 CI 擅自提高最低系统版本或删除历史可用构建目标。
+保留现有 Linux 支持：Ubuntu 22.04/24.04/26.04、Debian 13、deepin 23/25、统信 UOS V25、Fedora、Arch 及衍生版、NixOS、openSUSE Tumbleweed，以及现有源码安装路径；实际架构和依赖限制沿用真实支持边界。Windows、macOS 保留现有支持范围。不得为了简化 CI 擅自提高最低系统版本或删除历史可用构建目标。 国产桌面代表性适配新增银河麒麟桌面操作系统 V11（Kylin Desktop），保留统信 UOS V25；两者按实际可获得的官方镜像、CPU 架构、输入法框架和依赖进行适配与验证。银河麒麟 V11 是新增适配目标，不代表已支持或已通过验收。deepin 23/25 保留既有安装、构建和发行支持，不再单独列为常规 DDE GUI 代表环境。
 
 ### 代表性桌面验收
 
@@ -52,13 +52,14 @@
 |---|---|
 | Fedora 45 KDE Wayland（AMD64） | 主力桌面、Fcitx5、Wayland、自动启动、设置与候选窗 |
 | Ubuntu GNOME Wayland（一个合适版本） | GNOME Shell、输入法协议及相关扩展 |
-| Deepin DDE（一个合适版本） | DDE 特有桌面集成 |
+| 统信 UOS V25（DDE，优先 AMD64） | 国产 DDE 桌面代表：输入法启用、实际中文上屏、设置与候选窗 |
+| 银河麒麟桌面操作系统 V11（优先 AMD64） | 国产麒麟桌面代表：实际桌面及显示协议、输入法框架、安装和中文上屏 |
 | XFCE X11（一个合适发行版） | X11 与传统桌面交互 |
 | Linux ARM64（一个代表环境） | ARM64 编译、安装与必要运行；不重复所有桌面 |
 | Windows 11 AMD64（现有 VMware 环境） | 原生 TSF、安装升级、设置与候选窗 |
 | macOS ARM64（GitHub Runner 或可用真实环境） | InputMethodKit、安装、设置、候选窗 |
 
-上表是代表性验收池，不是每个 PR 的全量必跑矩阵。四个 P0 目标架构为 Windows AMD64、Linux AMD64、Linux ARM64、macOS ARM64。macOS Intel 等已有支持不自动撤销；不能把未具备相应环境的 GUI 验证标为通过。GNOME 42 与 45+ 扩展能力存在已知差异，按实际涉及的扩展功能做最小专项检查，不重复整套业务测试。
+上表是代表性验收池，不是每个 PR 的全量必跑矩阵。四个 P0 目标架构为 Windows AMD64、Linux AMD64、Linux ARM64、macOS ARM64。macOS Intel 等已有支持不自动撤销；不能把未具备相应环境的 GUI 验证标为通过。GNOME 42 与 45+ 扩展能力存在已知差异，按实际涉及的扩展功能做最小专项检查，不重复整套业务测试。 UOS V25 取代 deepin 的常规 DDE GUI 代表位置；相同行为不重复测试。银河麒麟 V11 与 openKylin、Ubuntu Kylin 不混同，不能互相冒充实测。官方产品资料：UOS V25 https://www.uniontech.com/news-info/2879.html；银河麒麟 V11 https://www.kylinos.cn/productPc/desktop/desktopMainV11/ 。实际桌面环境、显示协议、Fcitx5/其他输入框架、软件包格式与 ABI 以真实系统为准，不预设兼容。合法官方镜像或授权环境不可得时标 BLOCKED，不以其他发行版测试代替，也不无限阻塞无关 PR。
 
 ### 按改动选择验证
 
@@ -66,7 +67,7 @@
 
 - 设置、主题及候选窗：只测受影响的平台、代表桌面与显示协议；同一 Chromium/Electron 类输入路径避免无价值重复，Edge/Chrome 及典型 Electron 应用按真实差异验收。
 
-- 安装及升级：按 APT、DNF、Pacman、Zypper、Nix 等不同实际安装路径选代表测试，涉及独立包格式、ABI、依赖版本或分支逻辑时补测对应组合；不把包构建成功冒充安装/GUI 通过。
+- 安装及升级：按 APT、DNF、Pacman、Zypper、Nix 等不同实际安装路径选代表测试，涉及独立包格式、ABI、依赖版本或分支逻辑时补测对应组合；不把包构建成功冒充安装/GUI 通过。 UOS、银河麒麟与 deepin 如使用相同安装行为路径，仅选代表系统；若发行版识别、包依赖、ABI、输入法框架或注册启用步骤确有差异，则追加相应专项验证。银河麒麟新增安装分支和发行产物须有真实依据，不能直接套用 Ubuntu/deepin 包或宣称已适配；不额外扩大 LoongArch、RISC-V 等非既定架构范围。
 
 - 普通 PR：仅必要编译与相关回归。正式发布：四大 P0 架构及受影响的代表性桌面，按实际支持范围生成所需发行包并核验完整性。独立发行包确需不同 ABI/依赖时仍须构建，不以代表 GUI 测试替代产物构建。
 
