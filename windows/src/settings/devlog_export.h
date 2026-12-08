@@ -4,6 +4,7 @@
 #include <bcrypt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -72,7 +73,9 @@ inline bool devlogSamePath(const std::wstring &first, const std::wstring &second
     return devlogSameFile(firstParent.get(), secondParent.get(), same);
 }
 
-inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std::wstring &destination) {
+inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std::wstring &destination,
+                                          const std::atomic<bool> *cancel = nullptr) {
+    if (cancel && cancel->load()) return {};
     const std::wstring oldPath = path + L".1";
     for (const auto &source : {path, oldPath}) {
         bool same = false;
@@ -141,6 +144,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     std::wstring temporary;
     HANDLE output = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 16; ++attempt) {
+        if (cancel && cancel->load()) return {};
         unsigned long long random = 0;
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
@@ -171,6 +175,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         auto remaining = static_cast<unsigned long long>(sourceAndSize.second.QuadPart);
         bool firstChunk = true;
         while (remaining > 0) {
+            if (cancel && cancel->load()) { ok = false; break; }
             DWORD count = 0;
             const DWORD requested = static_cast<DWORD>(std::min<unsigned long long>(remaining, sizeof buffer));
             if (!ReadFile(source, buffer, requested, &count, nullptr) || count == 0) { ok = false; break; }
@@ -183,6 +188,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
             any = any || count > offset;
             lines += std::count(buffer + offset, buffer + count, '\n');
             while (offset < count) {
+                if (cancel && cancel->load()) { ok = false; break; }
                 DWORD written = 0;
                 if (!WriteFile(out.get(), buffer + offset, count - offset, &written, nullptr) || written == 0) {
                     ok = false;
@@ -194,13 +200,16 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         }
         if (!ok) break;
     }
+    if (cancel && cancel->load()) ok = false;
     if (ok && any) ok = FlushFileBuffers(out.get()) != 0;
+    if (cancel && cancel->load()) ok = false;
     if (ok && any) {
         FILE_DISPOSITION_INFO disposition{};
         disposition.DeleteFile = FALSE;
         ok = SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition) != 0;
     }
     out.close();
+    if (cancel && cancel->load()) ok = false;
     if (ok && any) {
         ok = MoveFileExW(temporary.c_str(), destination.c_str(),
                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;

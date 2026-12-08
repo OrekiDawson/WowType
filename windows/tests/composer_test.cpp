@@ -1385,6 +1385,14 @@ int main(int argc, char **argv) {
         { std::ofstream out(log, std::ios::binary); out << "新记录\n"; }
         { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
         { std::ofstream out(target, std::ios::binary); out << "已有导出"; }
+        std::atomic<bool> cancelled{true};
+        check(exportDevlogFiles(log.wstring(), target.wstring(), &cancelled).status == DevlogExportStatus::Error,
+              "已取消的导出不会覆盖已有文件");
+        {
+            std::ifstream existing(target, std::ios::binary);
+            check(std::string((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>()) == "已有导出",
+                  "取消导出后保留已有目标内容");
+        }
         auto result = exportDevlogFiles(log.wstring(), target.wstring());
         std::ifstream input(target, std::ios::binary);
         std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());

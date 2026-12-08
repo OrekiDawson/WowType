@@ -508,7 +508,10 @@ bool isChoiceKey(const std::string &key) { return key == "VoiceSilenceTimeout"; 
 
 struct DevlogExportJob {
     std::atomic<bool> done{false};
+    std::atomic<bool> cancel{false};
+    HANDLE thread = nullptr;
     DevlogExportResult result;
+    ~DevlogExportJob() { if (thread) CloseHandle(thread); }
 };
 
 struct Row {
@@ -2069,14 +2072,17 @@ void SettingsWindow::exportDevlog() {
         return;
     }
     try {
-        std::thread([job, source = dataDir() + L"\\devlog.jsonl", destination = std::wstring(file)] {
+        std::thread worker([job, source = dataDir() + L"\\devlog.jsonl", destination = std::wstring(file)] {
             try {
-                job->result = exportDevlogFiles(source, destination);
+                job->result = exportDevlogFiles(source, destination, &job->cancel);
             } catch (...) {
                 job->result = {};
             }
             job->done.store(true, std::memory_order_release);
-        }).detach();
+        });
+        DuplicateHandle(GetCurrentProcess(), worker.native_handle(), GetCurrentProcess(), &job->thread,
+                        THREAD_TERMINATE, FALSE, 0);
+        worker.detach();
     } catch (...) {
         KillTimer(hwnd_, kTimerDevlogExport);
         SetWindowTextW(status_, L"无法启动导出");
@@ -2575,13 +2581,22 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         break;
     case WM_CLOSE:
         if (devlogExportJob_) {
+            if (devlogExportJob_->done.load(std::memory_order_acquire) &&
+                devlogExportJob_->result.status != DevlogExportStatus::Success) {
+                return 0;
+            }
             closeAfterDevlogExport_ = true;
-            SetWindowTextW(status_, L"正在完成打字记录导出，完成后关闭窗口…");
+            devlogExportJob_->cancel.store(true);
+            if (devlogExportJob_->thread) CancelSynchronousIo(devlogExportJob_->thread);
+            SetWindowTextW(status_, L"正在取消打字记录导出并清理临时文件…");
             return 0;
         }
         break;
     case WM_TIMER:
         if (wParam == kTimerDevlogExport) {
+            if (devlogExportJob_ && devlogExportJob_->cancel.load() && devlogExportJob_->thread) {
+                CancelSynchronousIo(devlogExportJob_->thread);
+            }
             if (devlogExportJob_ && devlogExportJob_->done.load(std::memory_order_acquire)) {
                 const auto result = devlogExportJob_->result;
                 devlogExportJob_.reset();
@@ -2604,9 +2619,7 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 }
                 if (closeAfterDevlogExport_) {
                     closeAfterDevlogExport_ = false;
-                    if (result.status == DevlogExportStatus::Success) {
-                        DestroyWindow(hwnd_);
-                    }
+                    DestroyWindow(hwnd_);
                 }
             }
             return 0;
