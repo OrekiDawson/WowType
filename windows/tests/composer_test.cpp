@@ -1386,7 +1386,7 @@ int main(int argc, char **argv) {
         { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
         { std::ofstream out(target, std::ios::binary); out << "已有导出"; }
         std::atomic<bool> cancelled{true};
-        check(exportDevlogFiles(log.wstring(), target.wstring(), &cancelled).status == DevlogExportStatus::Error,
+        check(exportDevlogFiles(log.wstring(), target.wstring(), &cancelled).status == DevlogExportStatus::Cancelled,
               "已取消的导出不会覆盖已有文件");
         {
             std::ifstream existing(target, std::ios::binary);

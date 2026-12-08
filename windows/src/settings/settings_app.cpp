@@ -2616,10 +2616,15 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 case DevlogExportStatus::Error:
                     SetWindowTextW(status_, L"读取或保存打字记录失败，无法导出");
                     break;
+                case DevlogExportStatus::Cancelled:
+                    SetWindowTextW(status_, L"打字记录导出已取消");
+                    break;
                 }
                 if (closeAfterDevlogExport_) {
                     closeAfterDevlogExport_ = false;
-                    DestroyWindow(hwnd_);
+                    if (result.status == DevlogExportStatus::Success || result.status == DevlogExportStatus::Cancelled) {
+                        DestroyWindow(hwnd_);
+                    }
                 }
             }
             return 0;

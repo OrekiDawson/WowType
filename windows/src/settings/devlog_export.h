@@ -28,7 +28,7 @@ private:
     HANDLE handle_;
 };
 
-enum class DevlogExportStatus { Success, Empty, Error, SourceDestination };
+enum class DevlogExportStatus { Success, Empty, Error, SourceDestination, Cancelled };
 struct DevlogExportResult {
     DevlogExportStatus status = DevlogExportStatus::Error;
     size_t lines = 0;
@@ -75,11 +75,17 @@ inline bool devlogSamePath(const std::wstring &first, const std::wstring &second
 
 inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std::wstring &destination,
                                           const std::atomic<bool> *cancel = nullptr) {
-    if (cancel && cancel->load()) return {};
+    if (cancel && cancel->load()) return {DevlogExportStatus::Cancelled, 0};
+    auto failure = [cancel](DWORD error) -> DevlogExportResult {
+        if (error == ERROR_OPERATION_ABORTED && cancel && cancel->load()) {
+            return {DevlogExportStatus::Cancelled, 0};
+        }
+        return {};
+    };
     const std::wstring oldPath = path + L".1";
     for (const auto &source : {path, oldPath}) {
         bool same = false;
-        if (!devlogSamePath(source, destination, same)) return {};
+        if (!devlogSamePath(source, destination, same)) return failure(GetLastError());
         if (same) return {DevlogExportStatus::SourceDestination, 0};
     }
     auto openSource = [](const std::wstring &name) {
@@ -93,7 +99,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     auto missing = [](DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; };
     if ((oldError != ERROR_SUCCESS && !missing(oldError)) ||
         (currentError != ERROR_SUCCESS && !missing(currentError))) {
-        return {};
+        return failure(oldError != ERROR_SUCCESS && !missing(oldError) ? oldError : currentError);
     }
 
     LARGE_INTEGER oldSize{}, currentSize{};
@@ -115,7 +121,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         }
     } else {
         const DWORD error = GetLastError();
-        if (!missing(error)) return {};
+        if (!missing(error)) return failure(error);
     }
     target.close();
 
@@ -144,7 +150,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     std::wstring temporary;
     HANDLE output = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 16; ++attempt) {
-        if (cancel && cancel->load()) return {};
+        if (cancel && cancel->load()) return {DevlogExportStatus::Cancelled, 0};
         unsigned long long random = 0;
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
@@ -153,20 +159,23 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, &security, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
         if (output != INVALID_HANDLE_VALUE) break;
-        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return failure(error);
     }
     if (output == INVALID_HANDLE_VALUE) return {};
     DevlogHandle out(output);
     FILE_DISPOSITION_INFO cleanup{};
     cleanup.DeleteFile = TRUE;
     if (!SetFileInformationByHandle(out.get(), FileDispositionInfo, &cleanup, sizeof cleanup)) {
+        const DWORD error = GetLastError();
         out.close();
         DeleteFileW(temporary.c_str());
-        return {};
+        return failure(error);
     }
     size_t lines = 0;
     bool any = false;
     bool ok = true;
+    bool cancelled = false;
     char buffer[16384];
     for (const auto &sourceAndSize : {std::pair<HANDLE, LARGE_INTEGER>{oldFile.get(), oldSize},
                                       std::pair<HANDLE, LARGE_INTEGER>{currentFile.get(), currentSize}}) {
@@ -175,10 +184,15 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         auto remaining = static_cast<unsigned long long>(sourceAndSize.second.QuadPart);
         bool firstChunk = true;
         while (remaining > 0) {
-            if (cancel && cancel->load()) { ok = false; break; }
+            if (cancel && cancel->load()) { ok = false; cancelled = true; break; }
             DWORD count = 0;
             const DWORD requested = static_cast<DWORD>(std::min<unsigned long long>(remaining, sizeof buffer));
-            if (!ReadFile(source, buffer, requested, &count, nullptr) || count == 0) { ok = false; break; }
+            const BOOL read = ReadFile(source, buffer, requested, &count, nullptr);
+            if (!read || count == 0) {
+                cancelled = !read && GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
+                ok = false;
+                break;
+            }
             remaining -= count;
             DWORD offset = firstChunk && count >= 3 &&
                 static_cast<unsigned char>(buffer[0]) == 0xef &&
@@ -188,9 +202,11 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
             any = any || count > offset;
             lines += std::count(buffer + offset, buffer + count, '\n');
             while (offset < count) {
-                if (cancel && cancel->load()) { ok = false; break; }
+                if (cancel && cancel->load()) { ok = false; cancelled = true; break; }
                 DWORD written = 0;
-                if (!WriteFile(out.get(), buffer + offset, count - offset, &written, nullptr) || written == 0) {
+                const BOOL wrote = WriteFile(out.get(), buffer + offset, count - offset, &written, nullptr);
+                if (!wrote || written == 0) {
+                    cancelled = !wrote && GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
                     ok = false;
                     break;
                 }
@@ -200,21 +216,24 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         }
         if (!ok) break;
     }
-    if (cancel && cancel->load()) ok = false;
-    if (ok && any) ok = FlushFileBuffers(out.get()) != 0;
-    if (cancel && cancel->load()) ok = false;
+    if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
+    if (ok && any && !FlushFileBuffers(out.get())) {
+        cancelled = GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
+        ok = false;
+    }
+    if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
     if (ok && any) {
         FILE_DISPOSITION_INFO disposition{};
         disposition.DeleteFile = FALSE;
         ok = SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition) != 0;
     }
     out.close();
-    if (cancel && cancel->load()) ok = false;
+    if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
     if (ok && any) {
         ok = MoveFileExW(temporary.c_str(), destination.c_str(),
                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
     }
     if (!ok || !any) DeleteFileW(temporary.c_str());
-    if (!ok) return {};
+    if (!ok) return {cancelled ? DevlogExportStatus::Cancelled : DevlogExportStatus::Error, 0};
     return {any ? DevlogExportStatus::Success : DevlogExportStatus::Empty, lines};
 }
