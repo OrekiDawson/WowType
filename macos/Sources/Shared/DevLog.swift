@@ -112,9 +112,12 @@ public enum DevLog {
     /// 「打字记录」那一行的副标题。
     public static func statusText(path: String, enabled: Bool) -> String {
         let (count, bytes) = summary(path)
+        var info = stat()
+        let unsafePermissions = enabled && stat(path, &info) == 0 && info.st_mode & 0o077 != 0
+        let warning = unsafePermissions ? "（当前日志权限过宽，可能无法追加记录；请将文件权限改为仅自己可读写）" : ""
         if count > 0 {
-            return "\(count) 条，\(sizeText(bytes))" + (enabled ? "" : "（开发者模式关着，不再记新的）")
+            return "\(count) 条，\(sizeText(bytes))" + (enabled ? warning : "（开发者模式关着，不再记新的）")
         }
-        return enabled ? "还没有记录" : "开发者模式关着，什么都不记"
+        return enabled ? "还没有记录" + warning : "开发者模式关着，什么都不记"
     }
 }

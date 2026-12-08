@@ -2966,6 +2966,9 @@ func checkDevLog() {
     check(DevLog.statusText(path: path, enabled: true).hasPrefix("2 条，")
           && DevLog.statusText(path: path, enabled: false).hasSuffix("（开发者模式关着，不再记新的）"),
           "打字记录的状态：有记录", DevLog.statusText(path: path, enabled: true))
+    chmod(path, 0o644)
+    check(DevLog.statusText(path: path, enabled: true).contains("权限过宽"), "日志权限过宽时提示不能追加")
+    chmod(path, 0o600)
 
     // 导出：旧的（.1）在前合成一个，只有自己能读
     writeFile(path + ".1", "{\"e\":\"commit\",\"text\":\"旧\"}\n")
