@@ -29,6 +29,10 @@
 #include "utf.h"
 #include "voice.h"
 
+#ifdef _WIN32
+#include "../src/settings/devlog_read.h"
+#endif
+
 using namespace wowtype;
 
 namespace {
@@ -1360,6 +1364,23 @@ int main(int argc, char **argv) {
         check(wowtype_devlog_clear(devlog.c_str()) == 0 && lines().empty(), "清空打字记录");
         wowtype_devlog_set_app(nullptr);
     }
+
+#ifdef _WIN32
+    // 文件不存在时允许导出另一份，文件被占用时不能误报完整导出。
+    {
+        const auto log = dir / "devlog-export-test.jsonl";
+        std::string contents;
+        check(readDevlogFile(log.wstring(), contents) && contents.empty(), "缺少打字记录视为空");
+        { std::ofstream out(log, std::ios::binary); out << "记录\n"; }
+        check(readDevlogFile(log.wstring(), contents) && contents == "记录\n", "读取现有打字记录");
+        HANDLE locked = CreateFileW(log.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(locked != INVALID_HANDLE_VALUE, "独占打开打字记录用于测试");
+        if (locked != INVALID_HANDLE_VALUE) {
+            check(!readDevlogFile(log.wstring(), contents), "读取失败时中止打字记录导出");
+            CloseHandle(locked);
+        }
+    }
+#endif
 
     wowtype_engine_free(engine);
     std::error_code ignored;

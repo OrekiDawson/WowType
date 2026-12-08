@@ -37,6 +37,7 @@
 #include "app_update.h"
 #include "config.h"
 #include "custom_words.h"
+#include "devlog_read.h"
 #include "json.h"
 #include "look.h"
 #include "stats_view.h"
@@ -2043,7 +2044,11 @@ void SettingsWindow::clearStats() {
 void SettingsWindow::exportDevlog() {
     // 换下来的旧文件（.1）在前，合成一个
     const std::wstring path = dataDir() + L"\\devlog.jsonl";
-    const std::string all = readFile(path + L".1").value_or("") + readFile(path).value_or("");
+    std::string all;
+    if (!readDevlogFile(path + L".1", all) || !readDevlogFile(path, all)) {
+        SetWindowTextW(status_, L"读取打字记录失败，无法导出");
+        return;
+    }
     if (all.empty()) {
         SetWindowTextW(status_, L"还没有打字记录（开发者模式开着、打过字才有）");
         return;
