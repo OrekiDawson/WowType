@@ -1801,11 +1801,19 @@ void runCases(Instance &instance) {
         got = lines();
         check(got.size() == 3 && has(got[2], "\"e\":\"abandon\"") && has(got[2], "\"input\":\"ni\""),
               "开发者模式：Esc 放弃记一行");
+        setenv("WOWTYPE_DEVELOPER_MODE", "1", 1);
         std::ofstream(configDir + "/wowtype.conf") << "DeveloperMode=False\n";
         addon->reloadConfig();
         fresh(ic.get());
         type(ic.get(), "nihao<sp>");
-        check(lines().size() == 3, "开发者模式关掉以后不再记");
+        check(lines().size() == 3, "开发者模式关闭时启用环境变量也不能继续记录");
+        setenv("WOWTYPE_DEVELOPER_MODE", "0", 1);
+        std::ofstream(configDir + "/wowtype.conf") << "DeveloperMode=True\n";
+        addon->reloadConfig();
+        fresh(ic.get());
+        type(ic.get(), "nihao<sp>");
+        check(lines().size() == 3, "关闭环境变量可以停止开发者日志");
+        unsetenv("WOWTYPE_DEVELOPER_MODE");
         std::filesystem::remove(devlog);
         fresh(ic.get());
     }
