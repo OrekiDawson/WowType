@@ -124,7 +124,7 @@ dbus-send --session --dest=org.fcitx.Fcitx5 /controller \
 |---|---|
 | 剪贴板 | 最近复制过的文字，最新的在前，最多 20 条 |
 | 常用语 | [自定义词](#自定义词)，按 `custom.tsv` 里的顺序 |
-| 符号 | 全部内置符号；也能打拼音搜（`youjiantou` → →） |
+| 符号 | 全部内置符号；也能打拼音搜（`youjiantou` → →、`quan` → ⓪①…、`liuhao` 或 `quan6` → ⑥） |
 | 表情 | 和 `Super+.`（macOS 上是 `Control+.`）打开的表情面板一样 |
 
 数字键或方向键加空格/回车选择，退格返回上一层，Esc 关闭；工具栏开着时别的键不会打进应用，`Ctrl+C` 这类组合键会收起工具栏、交给应用。
@@ -212,6 +212,7 @@ TranslateIdleMinutes=5
 CheckUpdate=True
 BetaUpdates=False
 TypingStats=False
+DeveloperMode=False
 SettingsTheme=System
 SettingsAccent=Green
 Lexicon=
@@ -235,6 +236,7 @@ Lexicon=
 | `Association` | 联想：选词、整句上屏以后给出一页常跟在后面的词（词级模型里的，加上自己用过的搭配）。按 `Tab` 进联想行，再用空格、回车、数字上屏，`Esc` 退出，也能用鼠标点；没按 `Tab` 时接着打字、数字、标点、空格、回车都照常（数字不选联想，中文后面常接着打数字）。五笔、互译、密码框里不出。默认关（0.5.0 预发布时默认开），在设置的「输入」页打开 |
 | `SettingsTheme`、`SettingsAccent` | 设置窗口自己的主题和强调色（「常规 → 设置窗口」），只管设置窗口，不管候选框，输入法不读；Linux、macOS、Windows 三端都有，选项一样，见下面的[设置窗口的主题和强调色](#设置窗口的主题和强调色) |
 | `TypingStats` | [打字统计](#打字统计)，默认关。关着时什么都不记、不建文件；打开以后只在本机记每天的聚合计数，不记打的内容。在设置的「统计」页打开、清除 |
+| `DeveloperMode` | [开发者模式](DEVLOG.md)，调排序用，默认关。关着时什么都不记、不建文件；打开以后把每次上屏**明文**记进数据目录的 `devlog.jsonl`：打的原始输入、光标前的上文、当时的候选、选了第几个，放弃的和上屏后马上退格的也记，密码框里的不记。在设置里打开要先确认（Linux、macOS 在「常规 → 开发者」，Windows 在「输入」页最后），那里也能导出、清空；「导出日志」不带它 |
 | `InputScheme` | 输入方案，设置界面里是「输入方案」的单选：`Quanpin` 拼音（默认）、`Shuangpin` 双拼、`Wubi86` 五笔 86。五笔要数据目录里有五笔码表 `wubi86.tsv`（安装包里带着，查找顺序和词库一样，环境变量是 `WOWTYPE_WUBI`）；没有时设置里「五笔输入」灰掉，配置文件里写了 `Wubi86` 的照全拼打，候选框上方提示没有码表。五笔怎么打见 [README 的五笔](../README.md#五笔) |
 | `Shuangpin` | 0.3.12 及以前的双拼开关，已经不是设置项。文件里没有 `InputScheme` 时，`Shuangpin=True` 读成 `InputScheme=Shuangpin`；有 `InputScheme` 时不看它。三端存盘时都不写它，下次存盘这一行就没了 |
 | `WubiAutoCommit` | 五笔打满四码、只有一个字词时直接上屏，默认 `True`。只在五笔时显示 |
@@ -543,6 +545,8 @@ cargo run --release -p wowtype-core --bin wowtype-lmbuild -- \
 - **强调色**（`SettingsAccent`）：`Green` 绿色（默认，WowType 绿）、`Blue` 蓝色、`Purple` 紫色、`Orange` 橙色、`Pink` 粉色。
   用在选中的页面、按钮、开关和统计的图上。三端用同一张颜色表（[`spec/config.json`](../spec/config.json) 的 `SettingsAccent`）：
   每种颜色带一个放白字用的深一点的版本（和白字的对比度至少 4.7:1）、一个深色背景上当字用的浅一点的版本（至少 4.5:1）。
+  Windows 的设置窗口里只有选中的页面和统计的图跟它：勾选框、按钮、下拉框是系统控件，跟「设置 → 个性化 → 颜色」里的系统强调色（#312）。
+  三端的候选框都不跟它，选中的候选一直是 WowType 绿。
 
 不能自己写 CSS 换样式：macOS、Windows 的设置窗口不是用 CSS 画的，三端只做三端都有的选项。
 
