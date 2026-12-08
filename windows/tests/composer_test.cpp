@@ -1378,6 +1378,9 @@ int main(int argc, char **argv) {
         std::filesystem::remove(alias);
         check(exportDevlogFiles(log.wstring(), target.wstring()).status == DevlogExportStatus::Empty,
               "缺少打字记录时不创建导出文件");
+        { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
+        check(exportDevlogFiles(log.wstring(), log.wstring()).status == DevlogExportStatus::SourceDestination,
+              "原始记录暂时不存在时也拒绝覆盖其路径");
         { std::ofstream out(log, std::ios::binary); out << "新记录\n"; }
         { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
         auto result = exportDevlogFiles(log.wstring(), target.wstring());

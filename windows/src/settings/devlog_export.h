@@ -4,6 +4,7 @@
 #include <bcrypt.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 
 // 输入句柄保持打开，防止导出期间轮转或覆盖已读取的原文件。
@@ -40,8 +41,42 @@ inline bool devlogSameFile(HANDLE first, HANDLE second, bool &same) {
     return true;
 }
 
+// 文件暂时不存在时也要拒绝其路径，包括通过目录链接到同一父目录的别名。
+inline bool devlogSamePath(const std::wstring &first, const std::wstring &second, bool &same) {
+    auto absolute = [](const std::wstring &path) -> std::filesystem::path {
+        DWORD size = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+        if (!size) return {};
+        std::wstring buffer(size, L'\0');
+        DWORD length = GetFullPathNameW(path.c_str(), size, buffer.data(), nullptr);
+        if (!length || length >= size) return {};
+        buffer.resize(length);
+        return std::filesystem::path(buffer);
+    };
+    const auto a = absolute(first);
+    const auto b = absolute(second);
+    if (a.empty() || b.empty()) return false;
+    if (CompareStringOrdinal(a.filename().c_str(), -1, b.filename().c_str(), -1, TRUE) != CSTR_EQUAL) {
+        same = false;
+        return true;
+    }
+    auto openParent = [](const std::filesystem::path &path) {
+        return CreateFileW(path.parent_path().c_str(), FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    };
+    DevlogHandle firstParent(openParent(a));
+    DevlogHandle secondParent(openParent(b));
+    if (firstParent.get() == INVALID_HANDLE_VALUE || secondParent.get() == INVALID_HANDLE_VALUE) return false;
+    return devlogSameFile(firstParent.get(), secondParent.get(), same);
+}
+
 inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std::wstring &destination) {
     const std::wstring oldPath = path + L".1";
+    for (const auto &source : {path, oldPath}) {
+        bool same = false;
+        if (!devlogSamePath(source, destination, same)) return {};
+        if (same) return {DevlogExportStatus::SourceDestination, 0};
+    }
     auto openSource = [](const std::wstring &name) {
         return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
