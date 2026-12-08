@@ -891,15 +891,25 @@ def clear_devlog(path=None):
 
 def export_devlog(dest, path=None):
     """把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。"""
+    import tempfile
+
     files = devlog_files(path)
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        os.chmod(dest, 0o600)
-        for name in files:
-            with open(name, "rb") as f:
-                shutil.copyfileobj(f, out)
-    with open(dest, "rb") as f:
-        return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
+    if os.path.exists(dest) and any(os.path.samefile(dest, name) for name in files):
+        raise OSError("导出目标不能是原始打字记录")
+    fd, temporary = tempfile.mkstemp(prefix=".wowtype-devlog-", dir=os.path.dirname(os.path.abspath(dest)))
+    try:
+        count = 0
+        with os.fdopen(fd, "wb") as out:
+            for name in files:
+                with open(name, "rb") as source:
+                    for chunk in iter(lambda: source.read(1 << 20), b""):
+                        out.write(chunk)
+                        count += chunk.count(b"\n")
+        os.replace(temporary, dest)
+        return count
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def devlog_size(n):
@@ -927,6 +937,20 @@ def devlog_self_test():
             texts = [json.loads(line).get("text") for line in f]
         assert texts == ["旧", "你好", "你好"], texts
         assert os.stat(dest).st_mode & 0o777 == 0o600
+        for name in (path, path + ".1"):
+            before = open(name, "rb").read()
+            try:
+                export_devlog(name, path)
+                raise AssertionError("不能覆盖原始日志")
+            except OSError:
+                assert open(name, "rb").read() == before
+        alias = os.path.join(tmp, "alias.jsonl")
+        os.link(path, alias)
+        try:
+            export_devlog(alias, path)
+            raise AssertionError("不能覆盖原始日志的硬链接")
+        except OSError:
+            assert open(alias, "rb").read() == open(path, "rb").read()
         clear_devlog(path)
         assert devlog_files(path) == [] and devlog_summary(path) == (0, 0)
         assert export_devlog(dest, path) == 0 and os.path.getsize(dest) == 0
