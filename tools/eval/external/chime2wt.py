@@ -9,6 +9,7 @@ chime 的列：category、scheme、app、left_ctx、keys、expected。转出来�
 """
 import collections
 import os
+import re
 import sys
 
 HEADER = (
@@ -34,8 +35,17 @@ def main() -> None:
             groups[cat].append(f"{keys}\t{expected}\t{ctx}".rstrip("\t"))
         else:
             groups[f"{cat}_{scheme}"].append(f"{keys}\t{expected}\t{ctx}\tsp={scheme}")
+    targets = []
+    output_root = os.path.realpath(outdir)
     for group, rows in sorted(groups.items()):
-        with open(os.path.join(outdir, group + ".tsv"), "w", encoding="utf-8") as f:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", group):
+            raise ValueError(f"无效的分组名：{group!r}")
+        target = os.path.join(output_root, group + ".tsv")
+        if os.path.dirname(os.path.realpath(target)) != output_root:
+            raise ValueError(f"输出路径超出目标目录：{group!r}")
+        targets.append((group, rows, target))
+    for group, rows, target in targets:
+        with open(target, "w", encoding="utf-8") as f:
             f.write(HEADER.format(name=os.path.basename(src), commit=commit, group=group))
             f.write("\n".join(rows) + "\n")
     print(f"{sum(len(r) for r in groups.values())} 条，{len(groups)} 组 -> {outdir}")
