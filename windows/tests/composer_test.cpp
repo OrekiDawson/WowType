@@ -1441,7 +1441,7 @@ int main(int argc, char **argv) {
               "导出失败时保留已有目标");
         bool temporaryFound = false;
         for (const auto &entry : std::filesystem::directory_iterator(dir)) {
-            if (entry.path().filename().wstring().find(L"devlog-export-result.jsonl.wowtype-") == 0) {
+            if (entry.path().filename().wstring().find(L".wowtype-") == 0) {
                 temporaryFound = true;
             }
         }

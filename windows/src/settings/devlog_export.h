@@ -144,7 +144,8 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         unsigned long long random = 0;
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
-        temporary = destination + L".wowtype-" + std::to_wstring(random) + L".tmp";
+        temporary = (std::filesystem::path(destination).parent_path() /
+                     (L".wowtype-" + std::to_wstring(random) + L".tmp")).wstring();
         output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, &security, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
         if (output != INVALID_HANDLE_VALUE) break;

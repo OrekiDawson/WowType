@@ -643,6 +643,7 @@ private:
     HWND devlogExport_ = nullptr;
     HWND devlogClear_ = nullptr;
     std::shared_ptr<DevlogExportJob> devlogExportJob_;
+    bool closeAfterDevlogExport_ = false;
     HWND statsText_ = nullptr;
     HWND statsChart_ = nullptr;
     HWND statsRefresh_ = nullptr;
@@ -2424,7 +2425,7 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             save();
             return 0;
         case kIdClose:
-            DestroyWindow(hwnd_);
+            SendMessageW(hwnd_, WM_CLOSE, 0, 0);
             return 0;
         case kIdCustom: {
             // 自定义词：custom.tsv（拼音<TAB>词），格式和 Linux、macOS 一样；没有就建一个带说明的
@@ -2572,6 +2573,13 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             load();
         }
         break;
+    case WM_CLOSE:
+        if (devlogExportJob_) {
+            closeAfterDevlogExport_ = true;
+            SetWindowTextW(status_, L"正在完成打字记录导出，完成后关闭窗口…");
+            return 0;
+        }
+        break;
     case WM_TIMER:
         if (wParam == kTimerDevlogExport) {
             if (devlogExportJob_ && devlogExportJob_->done.load(std::memory_order_acquire)) {
@@ -2593,6 +2601,12 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 case DevlogExportStatus::Error:
                     SetWindowTextW(status_, L"读取或保存打字记录失败，无法导出");
                     break;
+                }
+                if (closeAfterDevlogExport_) {
+                    closeAfterDevlogExport_ = false;
+                    if (result.status == DevlogExportStatus::Success) {
+                        DestroyWindow(hwnd_);
+                    }
                 }
             }
             return 0;
@@ -2658,7 +2672,7 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             SetWindowTextW(status_, (L"打不开安装程序：" + *result).c_str());
             return 0;
         }
-        DestroyWindow(hwnd_);
+        SendMessageW(hwnd_, WM_CLOSE, 0, 0);
         return 0;
     }
     case kMessageLocalDone: {
