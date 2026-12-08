@@ -169,7 +169,10 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     if (!SetFileInformationByHandle(out.get(), FileDispositionInfo, &cleanup, sizeof cleanup)) {
         const DWORD error = GetLastError();
         out.close();
-        DeleteFileW(temporary.c_str());
+        if (!DeleteFileW(temporary.c_str())) {
+            const DWORD cleanupError = GetLastError();
+            if (cleanupError != ERROR_FILE_NOT_FOUND && cleanupError != ERROR_PATH_NOT_FOUND) return {};
+        }
         return failure(error);
     }
     size_t lines = 0;
@@ -225,15 +228,23 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     if (ok && any) {
         FILE_DISPOSITION_INFO disposition{};
         disposition.DeleteFile = FALSE;
-        ok = SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition) != 0;
+        if (!SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition)) {
+            cancelled = GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
+            ok = false;
+        }
     }
     out.close();
     if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
     if (ok && any) {
-        ok = MoveFileExW(temporary.c_str(), destination.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            cancelled = GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
+            ok = false;
+        }
     }
-    if (!ok || !any) DeleteFileW(temporary.c_str());
+    if ((!ok || !any) && !DeleteFileW(temporary.c_str())) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return {};
+    }
     if (!ok) return {cancelled ? DevlogExportStatus::Cancelled : DevlogExportStatus::Error, 0};
     return {any ? DevlogExportStatus::Success : DevlogExportStatus::Empty, lines};
 }
