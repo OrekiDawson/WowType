@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <vector>
+#include <utility>
 
-// 输入句柄保持打开，防止导出期间轮转或覆盖已读取的原文件。
+// 使用句柄标识源文件，允许输入法在导出期间轮转日志。
 class DevlogHandle {
 public:
     explicit DevlogHandle(HANDLE handle = INVALID_HANDLE_VALUE) : handle_(handle) {}
@@ -78,7 +80,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         if (same) return {DevlogExportStatus::SourceDestination, 0};
     }
     auto openSource = [](const std::wstring &name) {
-        return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     };
     DevlogHandle oldFile(openSource(oldPath));
@@ -90,6 +92,12 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         (currentError != ERROR_SUCCESS && !missing(currentError))) {
         return {};
     }
+
+    LARGE_INTEGER oldSize{}, currentSize{};
+    if ((oldFile.get() != INVALID_HANDLE_VALUE &&
+         (!GetFileSizeEx(oldFile.get(), &oldSize) || oldSize.QuadPart < 0)) ||
+        (currentFile.get() != INVALID_HANDLE_VALUE &&
+         (!GetFileSizeEx(currentFile.get(), &currentSize) || currentSize.QuadPart < 0))) return {};
 
     // 已存在的目标需比较文件标识，覆盖硬链接或路径别名会破坏原始记录。
     DevlogHandle target(CreateFileW(destination.c_str(), FILE_READ_ATTRIBUTES,
@@ -108,6 +116,28 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     }
     target.close();
 
+    // 导出记录包含明文，禁止继承目标目录对其他账户开放的权限。
+    HANDLE rawToken = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return {};
+    DevlogHandle token(rawToken);
+    DWORD tokenSize = 0;
+    GetTokenInformation(token.get(), TokenUser, nullptr, 0, &tokenSize);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !tokenSize) return {};
+    std::vector<BYTE> tokenData(tokenSize);
+    if (!GetTokenInformation(token.get(), TokenUser, tokenData.data(), tokenSize, &tokenSize)) return {};
+    PSID user = reinterpret_cast<TOKEN_USER *>(tokenData.data())->User.Sid;
+    const DWORD aclSize = sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(user);
+    std::vector<BYTE> aclData(aclSize);
+    PACL acl = reinterpret_cast<PACL>(aclData.data());
+    SECURITY_DESCRIPTOR descriptor{};
+    if (!InitializeAcl(acl, aclSize, ACL_REVISION) ||
+        !AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, user) ||
+        !InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&descriptor, user, FALSE) ||
+        !SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE) ||
+        !SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return {};
+    SECURITY_ATTRIBUTES security{sizeof security, &descriptor, FALSE};
+
     std::wstring temporary;
     HANDLE output = INVALID_HANDLE_VALUE;
     for (int attempt = 0; attempt < 16; ++attempt) {
@@ -115,7 +145,7 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
         temporary = destination + L".wowtype-" + std::to_wstring(random) + L".tmp";
-        output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+        output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, &security, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
         if (output != INVALID_HANDLE_VALUE) break;
         if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) return {};
@@ -133,13 +163,17 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     bool any = false;
     bool ok = true;
     char buffer[16384];
-    for (HANDLE source : {oldFile.get(), currentFile.get()}) {
+    for (const auto &sourceAndSize : {std::pair<HANDLE, LARGE_INTEGER>{oldFile.get(), oldSize},
+                                      std::pair<HANDLE, LARGE_INTEGER>{currentFile.get(), currentSize}}) {
+        HANDLE source = sourceAndSize.first;
         if (source == INVALID_HANDLE_VALUE) continue;
+        auto remaining = static_cast<unsigned long long>(sourceAndSize.second.QuadPart);
         bool firstChunk = true;
-        while (true) {
+        while (remaining > 0) {
             DWORD count = 0;
-            if (!ReadFile(source, buffer, sizeof buffer, &count, nullptr)) { ok = false; break; }
-            if (!count) break;
+            const DWORD requested = static_cast<DWORD>(std::min<unsigned long long>(remaining, sizeof buffer));
+            if (!ReadFile(source, buffer, requested, &count, nullptr) || count == 0) { ok = false; break; }
+            remaining -= count;
             DWORD offset = firstChunk && count >= 3 &&
                 static_cast<unsigned char>(buffer[0]) == 0xef &&
                 static_cast<unsigned char>(buffer[1]) == 0xbb &&

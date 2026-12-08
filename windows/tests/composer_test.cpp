@@ -31,6 +31,7 @@
 
 #ifdef _WIN32
 #include "../src/settings/devlog_export.h"
+#include <aclapi.h>
 #endif
 
 using namespace wowtype;
@@ -1383,12 +1384,38 @@ int main(int argc, char **argv) {
               "原始记录暂时不存在时也拒绝覆盖其路径");
         { std::ofstream out(log, std::ios::binary); out << "新记录\n"; }
         { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
+        { std::ofstream out(target, std::ios::binary); out << "已有导出"; }
         auto result = exportDevlogFiles(log.wstring(), target.wstring());
         std::ifstream input(target, std::ios::binary);
         std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
         input.close();
         check(result.status == DevlogExportStatus::Success && result.lines == 2 && contents == "旧记录\n新记录\n",
               "按时间顺序导出两份打字记录");
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        PACL acl = nullptr;
+        DWORD securityError = GetNamedSecurityInfoW(const_cast<wchar_t *>(target.c_str()), SE_FILE_OBJECT,
+                                                    DACL_SECURITY_INFORMATION, nullptr, nullptr, &acl, nullptr,
+                                                    &descriptor);
+        HANDLE token = nullptr;
+        bool privateAcl = false;
+        if (securityError == ERROR_SUCCESS && acl && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            DWORD length = 0;
+            GetTokenInformation(token, TokenUser, nullptr, 0, &length);
+            std::vector<BYTE> userData(length);
+            SECURITY_DESCRIPTOR_CONTROL control = 0;
+            DWORD revision = 0;
+            void *ace = nullptr;
+            if (length && GetTokenInformation(token, TokenUser, userData.data(), length, &length) &&
+                GetSecurityDescriptorControl(descriptor, &control, &revision) &&
+                (control & SE_DACL_PROTECTED) && acl->AceCount == 1 && GetAce(acl, 0, &ace)) {
+                auto *allowed = static_cast<ACCESS_ALLOWED_ACE *>(ace);
+                privateAcl = allowed->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+                    EqualSid(&allowed->SidStart, reinterpret_cast<TOKEN_USER *>(userData.data())->User.Sid);
+            }
+            CloseHandle(token);
+        }
+        if (descriptor) LocalFree(descriptor);
+        check(privateAcl, "导出文件只允许当前用户访问且不继承目录权限");
         check(exportDevlogFiles(log.wstring(), log.wstring()).status == DevlogExportStatus::SourceDestination,
               "拒绝覆盖原始打字记录");
         check(CreateHardLinkW(alias.c_str(), log.c_str(), nullptr) != 0, "创建记录硬链接用于测试");
