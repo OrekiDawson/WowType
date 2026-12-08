@@ -124,8 +124,19 @@ pub fn append(path: &Path, bytes: &[u8], max: u64) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "开发者日志的权限允许其他用户访问",
+            ));
+        }
+    }
     // 一次 write：几个进程一起追加时各自的行不会互相插进去
-    options.open(path)?.write_all(bytes)
+    file.write_all(bytes)
 }
 
 /// 清空（设置界面用，输入法开着关着都行）：删掉记录和换下来的旧文件。
@@ -195,6 +206,21 @@ mod tests {
         // 没有文件时清空也算成功
         clear(&path).unwrap();
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_rejects_existing_log_accessible_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp("permissions");
+        let path = dir.join(FILE_NAME);
+        fs::write(&path, b"old\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let error = append(&path, b"secret\n", MAX_FILE_BYTES).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"old\n");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
