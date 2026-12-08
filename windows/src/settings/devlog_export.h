@@ -1,37 +1,141 @@
 #pragma once
 
 #include <windows.h>
+#include <bcrypt.h>
 
+#include <algorithm>
 #include <string>
 
-// 文件不存在是空记录，其他打开或读取错误必须让导出失败。
-inline bool readDevlogFile(const std::wstring &path, std::string &contents) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
+// 输入句柄保持打开，防止导出期间轮转或覆盖已读取的原文件。
+class DevlogHandle {
+public:
+    explicit DevlogHandle(HANDLE handle = INVALID_HANDLE_VALUE) : handle_(handle) {}
+    ~DevlogHandle() { close(); }
+    DevlogHandle(const DevlogHandle &) = delete;
+    DevlogHandle &operator=(const DevlogHandle &) = delete;
+    HANDLE get() const { return handle_; }
+    void close() {
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+        }
+    }
+private:
+    HANDLE handle_;
+};
+
+enum class DevlogExportStatus { Success, Empty, Error, SourceDestination };
+struct DevlogExportResult {
+    DevlogExportStatus status = DevlogExportStatus::Error;
+    size_t lines = 0;
+};
+
+inline bool devlogSameFile(HANDLE first, HANDLE second, bool &same) {
+    BY_HANDLE_FILE_INFORMATION a{}, b{};
+    if (!GetFileInformationByHandle(first, &a) || !GetFileInformationByHandle(second, &b)) {
+        return false;
+    }
+    same = a.dwVolumeSerialNumber == b.dwVolumeSerialNumber && a.nFileIndexHigh == b.nFileIndexHigh &&
+           a.nFileIndexLow == b.nFileIndexLow;
+    return true;
+}
+
+inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std::wstring &destination) {
+    const std::wstring oldPath = path + L".1";
+    auto openSource = [](const std::wstring &name) {
+        return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    DevlogHandle oldFile(openSource(oldPath));
+    DWORD oldError = oldFile.get() == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    DevlogHandle currentFile(openSource(path));
+    DWORD currentError = currentFile.get() == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    auto missing = [](DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; };
+    if ((oldError != ERROR_SUCCESS && !missing(oldError)) ||
+        (currentError != ERROR_SUCCESS && !missing(currentError))) {
+        return {};
+    }
+
+    // 已存在的目标需比较文件标识，覆盖硬链接或路径别名会破坏原始记录。
+    DevlogHandle target(CreateFileW(destination.c_str(), FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (target.get() != INVALID_HANDLE_VALUE) {
+        for (HANDLE source : {oldFile.get(), currentFile.get()}) {
+            if (source == INVALID_HANDLE_VALUE) continue;
+            bool same = false;
+            if (!devlogSameFile(source, target.get(), same)) return {};
+            if (same) return {DevlogExportStatus::SourceDestination, 0};
+        }
+    } else {
         const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        if (!missing(error)) return {};
     }
-    char buffer[16384];
-    DWORD count = 0;
+    target.close();
+
+    std::wstring temporary;
+    HANDLE output = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        unsigned long long random = 0;
+        if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof random,
+                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
+        temporary = destination + L".wowtype-" + std::to_wstring(random) + L".tmp";
+        output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (output != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) return {};
+    }
+    if (output == INVALID_HANDLE_VALUE) return {};
+    DevlogHandle out(output);
+    FILE_DISPOSITION_INFO cleanup{};
+    cleanup.DeleteFile = TRUE;
+    if (!SetFileInformationByHandle(out.get(), FileDispositionInfo, &cleanup, sizeof cleanup)) {
+        out.close();
+        DeleteFileW(temporary.c_str());
+        return {};
+    }
+    size_t lines = 0;
+    bool any = false;
     bool ok = true;
-    std::string text;
-    while (true) {
-        if (!ReadFile(file, buffer, sizeof buffer, &count, nullptr)) {
-            ok = false;
-            break;
+    char buffer[16384];
+    for (HANDLE source : {oldFile.get(), currentFile.get()}) {
+        if (source == INVALID_HANDLE_VALUE) continue;
+        bool firstChunk = true;
+        while (true) {
+            DWORD count = 0;
+            if (!ReadFile(source, buffer, sizeof buffer, &count, nullptr)) { ok = false; break; }
+            if (!count) break;
+            DWORD offset = firstChunk && count >= 3 &&
+                static_cast<unsigned char>(buffer[0]) == 0xef &&
+                static_cast<unsigned char>(buffer[1]) == 0xbb &&
+                static_cast<unsigned char>(buffer[2]) == 0xbf ? 3 : 0;
+            firstChunk = false;
+            any = any || count > offset;
+            lines += std::count(buffer + offset, buffer + count, '\n');
+            while (offset < count) {
+                DWORD written = 0;
+                if (!WriteFile(out.get(), buffer + offset, count - offset, &written, nullptr) || written == 0) {
+                    ok = false;
+                    break;
+                }
+                offset += written;
+            }
+            if (!ok) break;
         }
-        if (count == 0) {
-            break;
-        }
-        text.append(buffer, count);
+        if (!ok) break;
     }
-    CloseHandle(file);
-    if (ok) {
-        if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) {
-            text.erase(0, 3);
-        }
-        contents += text;
+    if (ok && any) ok = FlushFileBuffers(out.get()) != 0;
+    if (ok && any) {
+        FILE_DISPOSITION_INFO disposition{};
+        disposition.DeleteFile = FALSE;
+        ok = SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition) != 0;
     }
-    return ok;
+    out.close();
+    if (ok && any) {
+        ok = MoveFileExW(temporary.c_str(), destination.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    }
+    if (!ok || !any) DeleteFileW(temporary.c_str());
+    if (!ok) return {};
+    return {any ? DevlogExportStatus::Success : DevlogExportStatus::Empty, lines};
 }

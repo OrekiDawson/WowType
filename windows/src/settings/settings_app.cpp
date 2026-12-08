@@ -21,6 +21,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,7 +38,7 @@
 #include "app_update.h"
 #include "config.h"
 #include "custom_words.h"
-#include "devlog_read.h"
+#include "devlog_export.h"
 #include "json.h"
 #include "look.h"
 #include "stats_view.h"
@@ -101,6 +102,7 @@ constexpr int kIdCustomUrl = 125;
 constexpr int kIdCustomModel = 126;
 constexpr int kIdCustomTest = 127;
 constexpr UINT_PTR kTimerTranslateTest = 1;
+constexpr UINT_PTR kTimerDevlogExport = 3;
 // 跨设备复制粘贴（docs/SYNC.md）
 constexpr int kIdSyncHost = 128;
 constexpr int kIdSyncCode = 129;
@@ -504,6 +506,11 @@ bool isLocalTranslateKey(const std::string &key) {
 /// 数字项里用下拉框选的（VoiceSilenceTimeout）：选项见 config.h，和 Linux、macOS 的设置一样
 bool isChoiceKey(const std::string &key) { return key == "VoiceSilenceTimeout"; }
 
+struct DevlogExportJob {
+    std::atomic<bool> done{false};
+    DevlogExportResult result;
+};
+
 struct Row {
     const SettingDef *def;
     HWND label = nullptr;
@@ -635,6 +642,7 @@ private:
     /// 开发者模式的打字记录（数据目录的 devlog.jsonl）：导出、清空
     HWND devlogExport_ = nullptr;
     HWND devlogClear_ = nullptr;
+    std::shared_ptr<DevlogExportJob> devlogExportJob_;
     HWND statsText_ = nullptr;
     HWND statsChart_ = nullptr;
     HWND statsRefresh_ = nullptr;
@@ -2042,17 +2050,7 @@ void SettingsWindow::clearStats() {
 }
 
 void SettingsWindow::exportDevlog() {
-    // 换下来的旧文件（.1）在前，合成一个
-    const std::wstring path = dataDir() + L"\\devlog.jsonl";
-    std::string all;
-    if (!readDevlogFile(path + L".1", all) || !readDevlogFile(path, all)) {
-        SetWindowTextW(status_, L"读取打字记录失败，无法导出");
-        return;
-    }
-    if (all.empty()) {
-        SetWindowTextW(status_, L"还没有打字记录（开发者模式开着、打过字才有）");
-        return;
-    }
+    if (devlogExportJob_) return;
     wchar_t file[MAX_PATH * 2] = L"wowtype-devlog.jsonl";
     OPENFILENAMEW save{};
     save.lStructSize = sizeof save;
@@ -2062,15 +2060,31 @@ void SettingsWindow::exportDevlog() {
     save.nMaxFile = static_cast<DWORD>(std::size(file));
     save.lpstrDefExt = L"jsonl";
     save.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
-    if (!GetSaveFileNameW(&save)) {
+    if (!GetSaveFileNameW(&save)) return;
+
+    auto job = std::make_shared<DevlogExportJob>();
+    if (!SetTimer(hwnd_, kTimerDevlogExport, 100, nullptr)) {
+        SetWindowTextW(status_, L"无法启动导出");
         return;
     }
-    if (!writeFile(file, all)) {
-        SetWindowTextW(status_, L"导出失败");
+    try {
+        std::thread([job, source = dataDir() + L"\\devlog.jsonl", destination = std::wstring(file)] {
+            try {
+                job->result = exportDevlogFiles(source, destination);
+            } catch (...) {
+                job->result = {};
+            }
+            job->done.store(true, std::memory_order_release);
+        }).detach();
+    } catch (...) {
+        KillTimer(hwnd_, kTimerDevlogExport);
+        SetWindowTextW(status_, L"无法启动导出");
         return;
     }
-    const auto count = std::count(all.begin(), all.end(), '\n');
-    SetWindowTextW(status_, (std::to_wstring(count) + L" 条打字记录已保存（明文，别随手发给别人）").c_str());
+    devlogExportJob_ = job;
+    EnableWindow(devlogExport_, FALSE);
+    EnableWindow(devlogClear_, FALSE);
+    SetWindowTextW(status_, L"正在导出打字记录…");
 }
 
 void SettingsWindow::clearDevlog() {
@@ -2559,6 +2573,30 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         }
         break;
     case WM_TIMER:
+        if (wParam == kTimerDevlogExport) {
+            if (devlogExportJob_ && devlogExportJob_->done.load(std::memory_order_acquire)) {
+                const auto result = devlogExportJob_->result;
+                devlogExportJob_.reset();
+                KillTimer(hwnd_, kTimerDevlogExport);
+                EnableWindow(devlogExport_, TRUE);
+                EnableWindow(devlogClear_, TRUE);
+                switch (result.status) {
+                case DevlogExportStatus::Success:
+                    SetWindowTextW(status_, (std::to_wstring(result.lines) + L" 条打字记录已保存（明文，别随手发给别人）").c_str());
+                    break;
+                case DevlogExportStatus::Empty:
+                    SetWindowTextW(status_, L"还没有打字记录（开发者模式开着、打过字才有）");
+                    break;
+                case DevlogExportStatus::SourceDestination:
+                    SetWindowTextW(status_, L"导出位置不能是原始打字记录");
+                    break;
+                case DevlogExportStatus::Error:
+                    SetWindowTextW(status_, L"读取或保存打字记录失败，无法导出");
+                    break;
+                }
+            }
+            return 0;
+        }
         if (wParam == kTimerTranslateTest) {
             pollTranslateTest();
             return 0;
@@ -2638,6 +2676,7 @@ LRESULT SettingsWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case WM_DESTROY:
+        KillTimer(hwnd_, kTimerDevlogExport);
         stopTranslateTest();
         stopSyncPairing();
         if (backgroundBrush_) {
