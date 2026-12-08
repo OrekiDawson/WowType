@@ -112,7 +112,23 @@ pub fn append(path: &Path, bytes: &[u8], max: u64) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let size = match fs::metadata(path) {
+        Ok(metadata) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "开发者日志的权限允许其他用户访问",
+                    ));
+                }
+            }
+            metadata.len()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error),
+    };
     if size > 0 && size + bytes.len() as u64 > max {
         // 别的进程还开着它的话（Windows），改名以后它接着写进旧的那份，下次打开就是新的了
         let _ = fs::rename(path, old_path(path));
@@ -220,6 +236,10 @@ mod tests {
         let error = append(&path, b"secret\n", MAX_FILE_BYTES).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(fs::read(&path).unwrap(), b"old\n");
+        let error = append(&path, b"secret\n", 4).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"old\n");
+        assert!(!old_path(&path).exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
