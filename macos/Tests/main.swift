@@ -2991,7 +2991,7 @@ func checkDevLog() {
     if let acl = acl_get_file(out, ACL_TYPE_EXTENDED) {
         var entry: acl_entry_t?
         check(acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) != 0, "导出不继承目录的 ACL")
-        acl_free(acl)
+        acl_free(UnsafeMutableRawPointer(acl))
     } else {
         check(errno == ENOENT, "导出文件没有扩展 ACL")
     }

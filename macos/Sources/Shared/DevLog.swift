@@ -111,7 +111,7 @@ public enum DevLog {
             guard let privateACL = acl_init(0) else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            defer { acl_free(privateACL) }
+            defer { acl_free(UnsafeMutableRawPointer(privateACL)) }
             guard acl_set_fd(fd, privateACL) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
