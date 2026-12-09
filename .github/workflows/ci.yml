@@ -542,6 +542,14 @@ jobs:
     steps:
       - name: 系统依赖
         run: |
+          if [[ '${{ matrix.distro }}' == ubuntu* ]]; then
+            # 容器的软件包索引可能早于镜像站同步。请求新索引，并拒绝部分刷新后继续使用旧索引。
+            printf '%s\n' \
+              'Acquire::http::No-Cache "true";' \
+              'Acquire::https::No-Cache "true";' \
+              'Acquire::Retries "2";' \
+              'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/90-wowtype-ci-index
+          fi
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential pkg-config cmake extra-cmake-modules \
