@@ -2970,15 +2970,46 @@ func checkDevLog() {
     // 导出：旧的（.1）在前合成一个，只有自己能读
     writeFile(path + ".1", "{\"e\":\"commit\",\"text\":\"旧\"}\n")
     let out = dir + "/out.jsonl"
+    writeFile(out, "旧导出\n")
+    chmod(out, 0o644)
+    #if canImport(Darwin)
+    let inherit = Process()
+    inherit.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    inherit.arguments = ["+a", "everyone allow read,file_inherit", dir]
+    do {
+        try inherit.run()
+        inherit.waitUntilExit()
+        check(inherit.terminationStatus == 0, "导出目录允许继承其他用户的读权限")
+    } catch {
+        check(false, "设置导出目录的继承权限", "\(error)")
+    }
+    #endif
     let exported = (try? DevLog.export(from: path, to: out)) ?? -1
     var info = stat()
     check(exported == 3 && stat(out, &info) == 0 && info.st_mode & 0o777 == 0o600, "导出三条，只有自己能读", "\(exported)")
+    #if canImport(Darwin)
+    if let acl = acl_get_file(out, ACL_TYPE_EXTENDED) {
+        var entry: acl_entry_t?
+        check(acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) != 0, "导出不继承目录的 ACL")
+        acl_free(acl)
+    } else {
+        check(errno == ENOENT, "导出文件没有扩展 ACL")
+    }
+    #endif
     let emptyPath = dir + "/empty-devlog.jsonl"
     let emptyActiveRejected = (try? DevLog.export(from: emptyPath, to: emptyPath)) == nil
     let emptyRotatedRejected = (try? DevLog.export(from: emptyPath, to: emptyPath + ".1")) == nil
     check(emptyActiveRejected && emptyRotatedRejected
           && access(emptyPath, F_OK) != 0 && access(emptyPath + ".1", F_OK) != 0,
           "无日志时仍拒绝占用活动和轮转日志路径")
+    let caseAlias = dir + "/EMPTY-DEVLOG.JSONL.1"
+    check((try? DevLog.export(from: emptyPath, to: caseAlias)) == nil && access(caseAlias, F_OK) != 0,
+          "拒绝大小写不同的轮转路径")
+    let hardLink = dir + "/devlog-alias.jsonl"
+    check(link(path, hardLink) == 0, "创建打字记录的硬链接")
+    check((try? DevLog.export(from: path, to: hardLink)) == nil && lines().count == 2,
+          "拒绝将打字记录的硬链接作为导出目标")
+    unlink(hardLink)
 
     // 关掉以后不再记；清空删掉两份
     DevLog.apply(enabled: false, path: path)
