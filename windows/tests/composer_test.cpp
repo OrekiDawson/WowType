@@ -29,11 +29,6 @@
 #include "utf.h"
 #include "voice.h"
 
-#ifdef _WIN32
-#include "../src/settings/devlog_export.h"
-#include <aclapi.h>
-#endif
-
 using namespace wowtype;
 
 namespace {
@@ -1365,97 +1360,6 @@ int main(int argc, char **argv) {
         check(wowtype_devlog_clear(devlog.c_str()) == 0 && lines().empty(), "清空打字记录");
         wowtype_devlog_set_app(nullptr);
     }
-
-#ifdef _WIN32
-    // 导出保持源文件和已有目标，读取错误不能产生不完整文件。
-    {
-        const auto log = dir / "devlog-export-test.jsonl";
-        const auto old = dir / "devlog-export-test.jsonl.1";
-        const auto target = dir / "devlog-export-result.jsonl";
-        const auto alias = dir / "devlog-export-hardlink.jsonl";
-        std::filesystem::remove(log);
-        std::filesystem::remove(old);
-        std::filesystem::remove(target);
-        std::filesystem::remove(alias);
-        check(exportDevlogFiles(log.wstring(), target.wstring()).status == DevlogExportStatus::Empty,
-              "缺少打字记录时不创建导出文件");
-        { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
-        check(exportDevlogFiles(log.wstring(), log.wstring()).status == DevlogExportStatus::SourceDestination,
-              "原始记录暂时不存在时也拒绝覆盖其路径");
-        { std::ofstream out(log, std::ios::binary); out << "新记录\n"; }
-        { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
-        { std::ofstream out(target, std::ios::binary); out << "已有导出"; }
-        std::atomic<bool> cancelled{true};
-        check(exportDevlogFiles(log.wstring(), target.wstring(), &cancelled).status == DevlogExportStatus::Cancelled,
-              "已取消的导出不会覆盖已有文件");
-        {
-            std::ifstream existing(target, std::ios::binary);
-            check(std::string((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>()) == "已有导出",
-                  "取消导出后保留已有目标内容");
-        }
-        auto result = exportDevlogFiles(log.wstring(), target.wstring());
-        std::ifstream input(target, std::ios::binary);
-        std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        input.close();
-        check(result.status == DevlogExportStatus::Success && result.lines == 2 && contents == "旧记录\n新记录\n",
-              "按时间顺序导出两份打字记录");
-        PSECURITY_DESCRIPTOR descriptor = nullptr;
-        PACL acl = nullptr;
-        DWORD securityError = GetNamedSecurityInfoW(const_cast<wchar_t *>(target.c_str()), SE_FILE_OBJECT,
-                                                    DACL_SECURITY_INFORMATION, nullptr, nullptr, &acl, nullptr,
-                                                    &descriptor);
-        HANDLE token = nullptr;
-        bool privateAcl = false;
-        if (securityError == ERROR_SUCCESS && acl && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-            DWORD length = 0;
-            GetTokenInformation(token, TokenUser, nullptr, 0, &length);
-            std::vector<BYTE> userData(length);
-            SECURITY_DESCRIPTOR_CONTROL control = 0;
-            DWORD revision = 0;
-            void *ace = nullptr;
-            if (length && GetTokenInformation(token, TokenUser, userData.data(), length, &length) &&
-                GetSecurityDescriptorControl(descriptor, &control, &revision) &&
-                (control & SE_DACL_PROTECTED) && acl->AceCount == 1 && GetAce(acl, 0, &ace)) {
-                auto *allowed = static_cast<ACCESS_ALLOWED_ACE *>(ace);
-                privateAcl = allowed->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
-                    EqualSid(&allowed->SidStart, reinterpret_cast<TOKEN_USER *>(userData.data())->User.Sid);
-            }
-            CloseHandle(token);
-        }
-        if (descriptor) LocalFree(descriptor);
-        check(privateAcl, "导出文件只允许当前用户访问且不继承目录权限");
-        check(exportDevlogFiles(log.wstring(), log.wstring()).status == DevlogExportStatus::SourceDestination,
-              "拒绝覆盖原始打字记录");
-        check(CreateHardLinkW(alias.c_str(), log.c_str(), nullptr) != 0, "创建记录硬链接用于测试");
-        check(exportDevlogFiles(log.wstring(), alias.wstring()).status == DevlogExportStatus::SourceDestination,
-              "拒绝覆盖原始记录的硬链接");
-        HANDLE locked = CreateFileW(log.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        check(locked != INVALID_HANDLE_VALUE, "独占打开打字记录用于测试");
-        if (locked != INVALID_HANDLE_VALUE) {
-            check(exportDevlogFiles(log.wstring(), target.wstring()).status == DevlogExportStatus::Error,
-                  "读取失败时中止打字记录导出");
-            CloseHandle(locked);
-        }
-        HANDLE lockedTarget = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        check(lockedTarget != INVALID_HANDLE_VALUE, "锁定已有导出文件用于测试");
-        if (lockedTarget != INVALID_HANDLE_VALUE) {
-            check(exportDevlogFiles(log.wstring(), target.wstring()).status == DevlogExportStatus::Error,
-                  "目标无法替换时中止导出");
-            CloseHandle(lockedTarget);
-        }
-        std::ifstream preserved(target, std::ios::binary);
-        check(std::string((std::istreambuf_iterator<char>(preserved)), std::istreambuf_iterator<char>()) == contents,
-              "导出失败时保留已有目标");
-        bool temporaryFound = false;
-        for (const auto &entry : std::filesystem::directory_iterator(dir)) {
-            if (entry.path().filename().wstring().find(L".wowtype-") == 0) {
-                temporaryFound = true;
-            }
-        }
-        check(!temporaryFound, "导出失败后清理临时文件");
-    }
-#endif
 
     wowtype_engine_free(engine);
     std::error_code ignored;

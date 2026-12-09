@@ -1762,19 +1762,6 @@ fn retyping_punct_after_backspace_gives_fullwidth() {
     assert!(!session.key(&key('3', Some('1'))).handled, "又打了个数字");
     assert!(!session.key(&key(',', Some('3'))).handled, "3 后面照旧半角");
 
-    // 带修饰键的退格可能删除整个词，不能当成只删除了标点。
-    for modifiers in [modifier::CTRL, modifier::ALT, modifier::SUPER, modifier::SHIFT] {
-        let mut session = with(engine());
-        assert!(!session.key(&key(',', Some('1'))).handled);
-        let modified_bs = Key { modifiers, ..bs(Some(',')) };
-        assert!(!session.key(&modified_bs).handled);
-        assert!(!session.key(&key(',', Some('1'))).handled, "带修饰键的退格后数字后仍用半角");
-    }
-    let mut session = with(engine());
-    assert!(!session.key(&key(',', Some('1'))).handled);
-    assert!(!session.key(&Key { modifiers: modifier::CTRL, ..bs(Some('1')) }).handled);
-    assert!(!session.key(&key(',', Some('1'))).handled, "带修饰键的退格不能把相同上文当成过期");
-
     // 没有中文写法的符号退格重打也没用：% 只有半角（50%）
     let mut session = with(engine());
     assert!(!session.key(&key('%', Some('5'))).handled);

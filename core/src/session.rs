@@ -1040,18 +1040,13 @@ impl<'e> Session<'e> {
                 self.set_context("");
             }
             if key.keysym == keysym::BACKSPACE && !self.composing() {
-                let plain = key.modifiers & !(modifier::CAPS | modifier::NUMLOCK) == 0;
-                if plain {
-                    self.backspace_prev = Some(reported.flatten().or(key.prev_char));
-                }
+                self.backspace_prev = Some(reported.flatten().or(key.prev_char));
                 self.last_char = None;
                 // 删掉的正是刚交给应用的那个半角标点：重打同一个键时出中文标点（#336）。
                 // 应用报了周围文字就核对一下，报的不是它说明光标早挪走了，不算。
                 // 删的是那个中文标点时接着认：删掉重打还没过去
-                if plain {
-                    self.halfwidth_undone =
-                        undone.or(kept_halfwidth.filter(|&c| !surrounding || key.prev_char == Some(c)));
-                }
+                self.halfwidth_undone =
+                    undone.or(kept_halfwidth.filter(|&c| !surrounding || key.prev_char == Some(c)));
             }
             // 应用自己会打上的字（数字、半角标点、英文模式的字母）会话记了；别的键（方向键、退格、回车、
             // 快捷键）以后光标前是什么会话不知道，报来的不再当成慢了的
@@ -4023,6 +4018,7 @@ fn ends_sentence(text: &str) -> bool {
         .any(|end| text.ends_with(end))
 }
 
+/// 单独的修饰键（Shift、Ctrl、Alt、Super、CapsLock、AltGr……）。
 /// 开发者模式的记录里一个候选：`t` 字、`p` 拼音、`n` 用掉输入的字节数、`k` 类别（引擎的词不写）。
 fn trace_candidate(candidate: &Candidate) -> Value {
     let mut out = json!({"t": candidate.text, "n": candidate.consumed});
@@ -4082,7 +4078,6 @@ fn key_token(key: &Key) -> String {
     prefix + &name
 }
 
-/// 单独的修饰键（Shift、Ctrl、Alt、Super、CapsLock、AltGr……）。
 fn is_modifier_keysym(sym: u32) -> bool {
     (0xffe1..=0xffee).contains(&sym) || (0xfe01..=0xfe13).contains(&sym)
 }

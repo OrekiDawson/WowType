@@ -1430,8 +1430,7 @@ void WowtypeEngine::applyConfig() {
     }
     // 开发者模式（默认关）：打开以后核心把每次选词、上屏明文记进 ~/.local/share/wowtype/devlog.jsonl，
     // 会话的每次调用自己写，这里只管开关。密码框里的不记（按键带 NO_LEARN）
-    // 关闭设置必须停止明文记录，即使进程继承了启用环境变量。
-    developerMode_ = *config_.developerMode && envOr("WOWTYPE_DEVELOPER_MODE", true);
+    developerMode_ = envOr("WOWTYPE_DEVELOPER_MODE", *config_.developerMode);
     {
         std::string devlog;
         if (const char *env = std::getenv("WOWTYPE_DEVLOG"); env && *env) {

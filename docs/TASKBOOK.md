@@ -1,6 +1,6 @@
 # WowType 跨平台全面接管完整任务书
 
-**2026-12-08 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果，不重复 `/goal`。本任务书维护现行目标、待办及验收，历史由 Git、Issue/PR 和版本记录保存。Space 为权威任务书，GitHub 后备版本与长期规则位于个人 Fork 的 [docs/taskbook-20261202 分支](https://github.com/OrekiDawson/WowType/tree/docs/taskbook-20261202)：[任务书](https://github.com/OrekiDawson/WowType/blob/docs/taskbook-20261202/docs/TASKBOOK.md)、[AGENTS.md](https://github.com/OrekiDawson/WowType/blob/docs/taskbook-20261202/AGENTS.md)。规则尚未合入 main 时直接读取该分支；合格合并后使用经核实包含本版的 main。无法访问 Space 不阻塞本地开发。以实际远端、用户最新要求及适用长期规则为准，不宣称未验证的同步或交付。
+**2026-12-09 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果，不重复 `/goal`。本任务书维护现行目标、待办及验收，历史由 Git、Issue/PR 和版本记录保存。Space 为权威任务书，GitHub 后备版本与长期规则位于个人 Fork 的 [docs/taskbook-20261202 分支](https://github.com/OrekiDawson/WowType/tree/docs/taskbook-20261202)：[任务书](https://github.com/OrekiDawson/WowType/blob/docs/taskbook-20261202/docs/TASKBOOK.md)、[AGENTS.md](https://github.com/OrekiDawson/WowType/blob/docs/taskbook-20261202/AGENTS.md)。规则尚未合入 main 时直接读取该分支；合格合并后使用经核实包含本版的 main。无法访问 Space 不阻塞本地开发。以实际远端、用户最新要求及适用长期规则为准，不宣称未验证的同步或交付。
 
 ## 1. 项目与开发目标
 
@@ -53,6 +53,12 @@
 先核对当前 Fork、upstream/main、开放 PR、分支目标、最新 HEAD、Actions 与现有 Kody 评论。历史对应上游 #345（设置中心）、#348（安装）、#349（强调色）、#350（Git 同步）、#354（CI 前置）、#355（主题）、#359（macOS 日志）；实际映射以远端为准，保留开发成果且不重复提交。已有内部验收 PR 不自动改成待合并，先明确其目标、依赖、上游状态，再有序迁移至 main 审查基线。优先把长期规则与审查基础配置以独立治理变更纳入个人 main，现有门禁保持；开放 PR 达上限时先收口，不为文档额外开第六个 PR。
 
 上游 #361 已按用户决定关闭，不重新提交；个人 Fork 既有对应分支、PR 与提交保留，依真实用途处理。用户此前告知 #390 已合并，启动时核对实际上游状态，不恢复已完成工作。历史测试结果只作追溯，不代表当前 HEAD 或真实 GUI 通过；临时目录配额导致的环境失败单独记录并针对性复测。
+
+## P0：上游同步与存量技术债收口
+
+当前先收口个人 Fork 的主干同步 PR #11。核实最新 upstream/main、个人 main、PR HEAD 和共同祖先后，只保留上游更新、必要冲突处理、Fork 治理及同步或安全合并所必需的最小兼容性修复。
+
+开发者日志权限与导出、后台 I/O、输入排序、双拼学习、修饰键退格等独立缺陷按真实依赖推进。调整同步 PR 前，将有效代码、测试、作者归属和原提交保存在可恢复分支，等价验证后采用上游实现并清理重复代码。达到开放 PR 上限时先保存独立分支。同步验收覆盖实际受影响的路径，独立缺陷验收随各自交付。保持 CI、Kody 和 Ruleset 门禁，先按当前差异核实审查覆盖，再合并并跟进适用 CD。
 
 ## 4. P0：支持范围与测试矩阵解耦
 

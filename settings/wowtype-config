@@ -879,14 +879,6 @@ def devlog_summary(path=None):
     return lines, size
 
 
-def devlog_permissions_too_open(path=None):
-    """当前日志允许其他用户访问时，核心会拒绝追加明文。"""
-    try:
-        return bool(os.stat(path or DEVLOG_FILE).st_mode & 0o077)
-    except OSError:
-        return False
-
-
 def clear_devlog(path=None):
     """清空开发者模式的记录（和 core 的 devlog::clear 一样：删掉记录和换下来的旧文件）。输入法开着关着都行。"""
     path = path or DEVLOG_FILE
@@ -899,25 +891,15 @@ def clear_devlog(path=None):
 
 def export_devlog(dest, path=None):
     """把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。"""
-    import tempfile
-
     files = devlog_files(path)
-    if os.path.exists(dest) and any(os.path.samefile(dest, name) for name in files):
-        raise OSError("导出目标不能是原始打字记录")
-    fd, temporary = tempfile.mkstemp(prefix=".wowtype-devlog-", dir=os.path.dirname(os.path.abspath(dest)))
-    try:
-        count = 0
-        with os.fdopen(fd, "wb") as out:
-            for name in files:
-                with open(name, "rb") as source:
-                    for chunk in iter(lambda: source.read(1 << 20), b""):
-                        out.write(chunk)
-                        count += chunk.count(b"\n")
-        os.replace(temporary, dest)
-        return count
-    finally:
-        if os.path.exists(temporary):
-            os.remove(temporary)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        os.chmod(dest, 0o600)
+        for name in files:
+            with open(name, "rb") as f:
+                shutil.copyfileobj(f, out)
+    with open(dest, "rb") as f:
+        return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
 
 
 def devlog_size(n):
@@ -935,10 +917,6 @@ def devlog_self_test():
             f.write('{"e":"commit","text":"旧"}\n')
         with open(path, "w", encoding="utf-8") as f:
             f.write('{"e":"commit","text":"你好"}\n{"e":"backspace","text":"你好"}\n')
-        os.chmod(path, 0o644)
-        assert devlog_permissions_too_open(path)
-        os.chmod(path, 0o600)
-        assert not devlog_permissions_too_open(path)
         assert devlog_files(path) == [path + ".1", path]
         count, size = devlog_summary(path)
         assert count == 3 and size == os.path.getsize(path) + os.path.getsize(path + ".1"), (count, size)
@@ -949,20 +927,6 @@ def devlog_self_test():
             texts = [json.loads(line).get("text") for line in f]
         assert texts == ["旧", "你好", "你好"], texts
         assert os.stat(dest).st_mode & 0o777 == 0o600
-        for name in (path, path + ".1"):
-            before = open(name, "rb").read()
-            try:
-                export_devlog(name, path)
-                raise AssertionError("不能覆盖原始日志")
-            except OSError:
-                assert open(name, "rb").read() == before
-        alias = os.path.join(tmp, "alias.jsonl")
-        os.link(path, alias)
-        try:
-            export_devlog(alias, path)
-            raise AssertionError("不能覆盖原始日志的硬链接")
-        except OSError:
-            assert open(alias, "rb").read() == open(path, "rb").read()
         clear_devlog(path)
         assert devlog_files(path) == [] and devlog_summary(path) == (0, 0)
         assert export_devlog(dest, path) == 0 and os.path.getsize(dest) == 0
@@ -6307,8 +6271,6 @@ class SettingsWindow(Adw.ApplicationWindow):
                 text += "（开发者模式关着，不再记新的）"
         else:
             text = "还没有记录" if on else "开发者模式关着，什么都不记"
-        if on and devlog_permissions_too_open():
-            text += "（当前日志权限过宽，可能无法追加记录；请将文件权限改为仅自己可读写）"
         self.devlog_row.set_subtitle(GLib.markup_escape_text(text))
         self.devlog_export.set_sensitive(count > 0)
         self.devlog_clear.set_sensitive(bool(devlog_files()))
