@@ -1364,7 +1364,7 @@ int main(int argc, char **argv) {
         check(lines().size() == 1, "开发者模式关掉以后不再记");
 #ifdef _WIN32
         const auto source = (dir / "devlog.jsonl").wstring();
-        const auto output = dir / "typing-export.jsonl";
+        const auto output = dir / L"打字记录导出.jsonl";
         const auto reserved = dir / "DEVLOG.JSONL.1";
         check(exportDevlogFiles(source, reserved.wstring()).status == DevlogExportStatus::SourceDestination
                   && !std::filesystem::exists(reserved), "导出不能占用尚不存在的轮转槽位");

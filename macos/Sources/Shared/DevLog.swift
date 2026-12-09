@@ -72,9 +72,17 @@ public enum DevLog {
         let destination = normalizedPath(dest)
         let invalidDestination = NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         let reserved = [path, path + ".1"]
+        #if canImport(Darwin)
+        let volume = URL(fileURLWithPath: destination).deletingLastPathComponent()
+        let caseSensitive = (try? volume.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames) == true
+        #else
+        let caseSensitive = true
+        #endif
         for file in reserved {
-            // 默认的 APFS 卷不区分大小写，缺失的轮转文件也必须保护。
-            guard normalizedPath(file).caseInsensitiveCompare(destination) != .orderedSame else {
+            let source = normalizedPath(file)
+            let same = caseSensitive ? source == destination : source.caseInsensitiveCompare(destination) == .orderedSame
+            guard !same else {
                 throw invalidDestination
             }
         }

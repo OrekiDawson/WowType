@@ -3005,8 +3005,17 @@ func checkDevLog() {
           && access(emptyPath, F_OK) != 0 && access(emptyPath + ".1", F_OK) != 0,
           "无日志时仍拒绝占用活动和轮转日志路径")
     let caseAlias = dir + "/EMPTY-DEVLOG.JSONL.1"
-    check((try? DevLog.export(from: emptyPath, to: caseAlias)) == nil && access(caseAlias, F_OK) != 0,
-          "拒绝大小写不同的轮转路径")
+    let marker = dir + "/case-probe"
+    writeFile(marker, "")
+    let caseSensitive = access(dir + "/CASE-PROBE", F_OK) != 0
+    unlink(marker)
+    let caseExport = try? DevLog.export(from: emptyPath, to: caseAlias)
+    if caseSensitive {
+        check(caseExport == 0 && access(caseAlias, F_OK) == 0, "区分大小写的卷允许独立的导出名称")
+        unlink(caseAlias)
+    } else {
+        check(caseExport == nil && access(caseAlias, F_OK) != 0, "拒绝大小写不同的轮转路径别名")
+    }
     let hardLink = dir + "/devlog-alias.jsonl"
     check(link(path, hardLink) == 0, "创建打字记录的硬链接")
     check((try? DevLog.export(from: path, to: hardLink)) == nil && lines().count == 2,
