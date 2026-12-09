@@ -29,6 +29,10 @@ dbus-send --session --dest=org.fcitx.Fcitx5 /controller \
 
 手动改 `wowtype.conf` 也一样。（重启 fcitx5 也行，但 Chrome 这类程序要跟着重开，见[第 3 步](#第-3-步把-wowtype-加进输入法列表)。）
 
+## 国产 Linux 发行版的离线模式
+
+在 WowType 识别到统信 UOS、银河麒麟、deepin、openKylin 或 Ubuntu Kylin 时，远程翻译、跨设备剪贴板、在线更新和下载功能不可用。通过 HTTP 运行的本地翻译模型也会停用。输入、个人词库、本地剪贴板和已安装的离线语音模型仍可使用。设置窗口中的来源地址可以查看和复制。
+
 ## 互译
 
 在设置界面「翻译」页的「翻译引擎」里选一个：**本地翻译（离线）**（默认，要先下载模型）、

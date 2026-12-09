@@ -162,6 +162,11 @@ engine)
   for f in lexicon.tsv english.txt words.lm wubi86.tsv; do
     install -Dm644 "$data/$f" "$stage/usr/share/wowtype/$f"
   done
+  # 明确面向国产系统的发行包在系统身份文件不可读时继续使用离线策略。
+  case "$distro" in
+    deepin[0-9]*|uos[0-9]*|uniontech[0-9]*|uniontechos[0-9]*|kylin[0-9]*|kylin-desktop[0-9]*|openkylin[0-9]*|ubuntukylin[0-9]*|ubuntu-kylin[0-9]*)
+      install -m644 /dev/null "$stage/usr/share/wowtype/offline-required" ;;
+  esac
   # 整句增强模型（WowType 自己训的 nnlm.bin，CC BY-SA 4.0）：make-data.sh 下载到了才有，没有就不带
   if [[ -f "$data/nnlm.bin" ]]; then
     install -Dm644 "$data/nnlm.bin" "$stage/usr/share/wowtype/nnlm.bin"

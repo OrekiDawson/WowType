@@ -15,6 +15,12 @@ ENGLISH=${2:-}
 BUILD=$(realpath -m "${WOWTYPE_ADDON_TEST_BUILD:-fcitx5-addon/build-test}")
 
 cargo build --release -p wowtype-core
+SYNC_BIN=$PWD/target/release/wowtype-sync
+OFFLINE_TEST=0
+"$SYNC_BIN" network-policy || case "$?" in
+  1) OFFLINE_TEST=1 ;;
+  *) echo '无法检查当前系统的 WowType 网络策略' >&2; exit 1 ;;
+esac
 cmake -S fcitx5-addon -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DWOWTYPE_BUILD_TESTS=ON >/dev/null
 cmake --build "$BUILD" -j
 
@@ -35,7 +41,9 @@ fi
 
 # 互译用例：本机起一个假的 OpenAI 服务（没有 python3 或 curl 时跳过）
 TRANSLATE_URL=
-if command -v python3 >/dev/null && command -v curl >/dev/null; then
+if [[ "$OFFLINE_TEST" == 1 ]]; then
+  echo "skip 互译 mock：当前平台按产品策略强制离线"
+elif command -v python3 >/dev/null && command -v curl >/dev/null; then
   python3 fcitx5-addon/test/mock_openai.py > "$ROOT/mock.port" &
   MOCK_PID=$!
   for _ in $(seq 50); do [[ -s "$ROOT/mock.port" ]] && break; sleep 0.1; done
@@ -96,12 +104,11 @@ fi
 # 跨设备复制粘贴：三台「设备」配成一组——测试里的输入法（sync.json）、命令行起的另一台（一直听着，
 # 收到什么写进 sync-peer.out）、第三台（测试里用 send 往输入法送）。都在本机，各用各的端口。
 # 没有 python3（挑空闲端口）时跳过
-SYNC_BIN=$PWD/target/release/wowtype-sync
 SYNC_PEER_OUT=
 SYNC_SEND=
 SYNC_PORT=
 SYNC_PEER_PORT=
-if [[ -x "$SYNC_BIN" ]] && command -v python3 >/dev/null; then
+if [[ "$OFFLINE_TEST" != 1 ]] && command -v python3 >/dev/null; then
   read -r SYNC_PORT SYNC_PEER_PORT < <(python3 - <<'PORTS'
 import socket
 socks = [socket.socket() for _ in range(2)]
@@ -129,6 +136,8 @@ PORTS
   for _ in $(seq 100); do grep -q '^ready ' "$SYNC_PEER_OUT" && break; sleep 0.1; done
   # 测试程序用 sh 跑这一句（printf 把 \\n 变成真的换行）
   SYNC_SEND="'$SYNC_BIN' send \"\$(printf '第三台复制的\\n换行')\" --state '$ROOT/sync-third.json' --name 第三台 --host 127.0.0.1:$SYNC_PORT >/dev/null"
+elif [[ "$OFFLINE_TEST" == 1 ]]; then
+  echo "skip 跨设备测试准备：当前平台按产品策略强制离线"
 fi
 
 SYSTEM_ADDONS=$(pkg-config --variable=libdir Fcitx5Core 2>/dev/null || echo /usr/lib/x86_64-linux-gnu)/fcitx5
@@ -144,6 +153,7 @@ env -i PATH="$PATH" HOME="$ROOT" \
   WOWTYPE_HARNESS_REAL_CLIPBOARD="${WOWTYPE_HARNESS_REAL_CLIPBOARD:-}" \
   WOWTYPE_SYNC_STATE_FILE="$ROOT/sync.json" WOWTYPE_SYNC_LAN_PORT="$SYNC_PORT" \
   WOWTYPE_SYNC_PEERS="${SYNC_PEER_PORT:+127.0.0.1:$SYNC_PEER_PORT}" WOWTYPE_SYNC_BEACON_MS=200 \
+  WOWTYPE_HARNESS_SKIP_SYNC="$OFFLINE_TEST" WOWTYPE_HARNESS_SKIP_TRANSLATE="$OFFLINE_TEST" \
   WOWTYPE_HARNESS_SYNC_PEER_OUT="$SYNC_PEER_OUT" WOWTYPE_HARNESS_SYNC_SEND="$SYNC_SEND" \
   WOWTYPE_NO_UPDATE_CHECK=1 WOWTYPE_HARNESS_SHOW="${WOWTYPE_HARNESS_SHOW:-}" WOWTYPE_VOICE_EXPECT="${WOWTYPE_VOICE_EXPECT:-}" \
   "$BUILD/wowtype-key-harness"
