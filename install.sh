@@ -371,7 +371,11 @@ install_packages() {
         deepin*) extra=(fcitx5-frontend-all) ;;
         *) extra=(fcitx5-config-qt fcitx5-frontend-all im-config) ;;
       esac
-      "${SUDO[@]}" apt-get update -qq || warn "apt-get update 失败，接着用现有的软件源列表安装"
+      if ! "${SUDO[@]}" apt-get update -qq; then
+        # CI 要求使用本次刷新的索引，普通安装仍可使用本机已有索引。
+        [[ "${WOWTYPE_APT_STRICT_UPDATE:-}" != 1 ]] || die "无法刷新 APT 软件包索引，请稍后重试"
+        warn "apt-get update 失败，接着用现有的软件源列表安装"
+      fi
       "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${paths[@]}" \
         "${extra[@]}" python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1
       ;;

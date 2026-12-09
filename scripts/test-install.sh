@@ -72,6 +72,7 @@ case "$name" in
     printf '%s' "$name" >> "$FIXTURE_LOG"
     printf ' %q' "$@" >> "$FIXTURE_LOG"
     printf '\n' >> "$FIXTURE_LOG"
+    [[ "$name ${1:-}" != "apt-get update" ]] || exit "${FIXTURE_APT_UPDATE_EXIT:-0}"
     # wowtype-config --setup 的退出码：0 好了、2 要注销重新登录、3 刚重启了 fcitx5、4 还差一步、1 出错
     [[ "$name $*" != "wowtype-config --setup"* ]] || exit "${FIXTURE_SETUP_EXIT:-0}"
     ;;
@@ -245,6 +246,19 @@ assert_log 'wowtype_0.3.8_ubuntu24.04_amd64.deb'
 assert_log 'wowtype-data-rime-ice_20260101_all.deb'
 assert_log 'wowtype-config --setup --yes --no-im-config --no-restart'
 pass 'APT installs verified local packages and legacy data'
+
+reset $'ID=ubuntu\nVERSION_ID=24.04'
+asset wowtype_0.3.8_ubuntu24.04_amd64.deb
+if FIXTURE_APT_UPDATE_EXIT=100 WOWTYPE_APT_STRICT_UPDATE=1 run > "$work/output" 2>&1; then
+  fail 'CI install accepted stale APT indexes'
+fi
+assert_log 'apt-get update -qq'
+grep -Fq '无法刷新 APT 软件包索引' "$work/output" || fail 'CI update failure was not reported'
+if grep -Fq 'apt-get install' "$work/commands"; then fail 'CI tried to install using stale APT indexes'; fi
+FIXTURE_APT_UPDATE_EXIT=100 WOWTYPE_APT_STRICT_UPDATE=0 run > "$work/output" 2>&1 ||
+  fail 'Normal install did not fall back to its existing APT indexes'
+assert_log 'apt-get install -y'
+pass 'CI rejects partial APT updates while regular installs can use existing indexes'
 
 reset $'ID=ubuntu\nVERSION_ID=22.04'
 asset wowtype_0.3.8_ubuntu22.04_amd64.deb
