@@ -108,7 +108,11 @@ public enum DevLog {
             }
             #if canImport(Darwin)
             // 写入前移除目标目录继承的 ACL，避免在共享目录公开明文。
-            if acl_delete_fd_np(fd, ACL_TYPE_EXTENDED) != 0 && errno != ENOENT {
+            guard let privateACL = acl_init(0) else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            defer { acl_free(privateACL) }
+            guard acl_set_fd(fd, privateACL) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
             #endif
