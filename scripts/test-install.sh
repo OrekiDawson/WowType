@@ -250,15 +250,17 @@ pass 'APT installs verified local packages and legacy data'
 reset $'ID=ubuntu\nVERSION_ID=24.04'
 asset wowtype_0.3.8_ubuntu24.04_amd64.deb
 if FIXTURE_APT_UPDATE_EXIT=100 WOWTYPE_APT_STRICT_UPDATE=1 run > "$work/output" 2>&1; then
-  fail 'CI install accepted stale APT indexes'
+  fail 'APT 索引刷新失败后，CI 安装仍返回成功'
 fi
-assert_log 'apt-get update -qq'
-grep -Fq '无法刷新 APT 软件包索引' "$work/output" || fail 'CI update failure was not reported'
-if grep -Fq 'apt-get install' "$work/commands"; then fail 'CI tried to install using stale APT indexes'; fi
+assert_log 'apt-get update -qq -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true -o APT::Update::Error-Mode=any'
+grep -Fq '无法刷新 APT 软件包索引' "$work/output" || fail 'CI 安装缺少 APT 索引刷新失败提示'
+if grep -Fq 'apt-get install' "$work/commands"; then fail 'APT 索引刷新失败后，CI 仍尝试安装软件包'; fi
+> "$work/commands"
 FIXTURE_APT_UPDATE_EXIT=100 WOWTYPE_APT_STRICT_UPDATE=0 run > "$work/output" 2>&1 ||
-  fail 'Normal install did not fall back to its existing APT indexes'
+  fail 'APT 索引刷新失败后，普通安装未能使用已有索引继续'
 assert_log 'apt-get install -y'
-pass 'CI rejects partial APT updates while regular installs can use existing indexes'
+if grep -Fq 'No-Cache=true' "$work/commands"; then fail '普通安装使用了 CI 的索引选项'; fi
+pass 'APT 索引刷新失败时，CI 停止安装，普通安装使用已有索引继续'
 
 reset $'ID=ubuntu\nVERSION_ID=22.04'
 asset wowtype_0.3.8_ubuntu22.04_amd64.deb
