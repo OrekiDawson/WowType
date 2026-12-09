@@ -1,6 +1,6 @@
 # WowType 跨平台全面接管完整任务书
 
-**2026-12-10 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果。本任务书维护现行目标、待办及验收，历史由 Git、Issue、PR 和发行记录保存。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口。GitHub 执行副本使用个人 Fork 主干的[任务书](https://github.com/OrekiDawson/WowType/blob/main/docs/TASKBOOK.md)和 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/main/AGENTS.md)。Space 暂不可达时按当前用户要求和可核实的 GitHub 执行副本继续。
+**2026-12-10 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果。本任务书维护现行目标、待办及验收，历史由 Git、Issue、PR 和发行记录保存。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口。GitHub 执行副本使用个人 Fork 主干的[任务书](https://github.com/OrekiDawson/WowType/blob/main/docs/TASKBOOK.md)和 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/main/AGENTS.md)。确认本版已进入主干后使用上述链接，合入前在[当前治理 PR](https://github.com/OrekiDawson/WowType/pull/17/files)查看待合入条款。Space 暂不可达时按当前用户要求和可核实的 GitHub 执行副本继续。
 
 ## 1. 项目与开发目标
 
@@ -146,7 +146,7 @@ Windows [浮动输入法状态栏](设置中心设计.md#windows-浮动输入法
 
 **项目级按键文案。** Windows、Linux 使用标准英文键名，例如 Enter、Backspace、Delete、Esc、Shift、Ctrl、Alt、Tab，组合键以空格包围加号，如 Shift + Enter。macOS 使用原生符号 ↩、⌫、⌦、⎋、⇧、⌃、⌥、⌘、⇥，组合按平台顺序紧排，如 ⇧↩。设置、候选窗、工具栏、剪贴板、互译及操作提示统一调用共享按键显示机制。描述按键操作时以这些标签代替「回车」「退格」「退格键」。确保字体覆盖键帽符号，为辅助技术提供可读的完整键名。显示规范与配置键名、事件处理和快捷键行为分离。
 
-**个人数据。** 剪贴板与输入统计各自成组。统计关闭且无历史时，隐藏零值摘要、每日统计和清理入口。有历史时，关闭仅停止采集，仍可查看或清除既有记录。累计摘要覆盖全部现存记录，每日列表注明所展示的日期范围；估算输入时长只累计连续两次上屏之间不超过 10 秒的间隔。隐私说明覆盖实际采集的汇总项、敏感输入边界和剪贴板风险。
+**个人数据。** 剪贴板与输入统计各自成组。统计关闭且无历史时，隐藏零值摘要、每日统计和清理入口。关闭统计停止采集并丢弃尚未交给后台写入的内存计数。已保存的历史仍可查看或清除。累计摘要覆盖全部现存记录，每日列表注明所展示的日期范围；估算输入时长只累计连续两次上屏之间不超过 10 秒的间隔。隐私说明覆盖实际采集的汇总项、敏感输入边界和剪贴板风险。
 
 **互斥模式。** 平等互斥的模式优先采用分段按钮、单选组或下拉菜单。输出文字提供简体中文和繁体中文并列选项，沿用 Traditional、原默认值、转换和快捷键行为。输出文字与界面语言独立。
 
