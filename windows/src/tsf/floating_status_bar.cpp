@@ -267,7 +267,8 @@ void FloatingStatusBar::place() {
     }
     const ScopedStatusDpi dpi;
     targetMonitor_ = MonitorFromWindow(target_, MONITOR_DEFAULTTONEAREST);
-    HMONITOR monitor = position_ ? MonitorFromPoint(*position_, MONITOR_DEFAULTTONULL) : nullptr;
+    const HMONITOR savedMonitor = position_ ? MonitorFromPoint(*position_, MONITOR_DEFAULTTONULL) : nullptr;
+    HMONITOR monitor = savedMonitor;
     POINT cursor{};
     if (dragging_ && GetCursorPos(&cursor)) {
         monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
@@ -280,7 +281,7 @@ void FloatingStatusBar::place() {
         return;
     }
     const RECT &work = info.rcWork;
-    const POINT desired = position_ && MonitorFromPoint(*position_, MONITOR_DEFAULTTONULL)
+    const POINT desired = position_ && (dragging_ || savedMonitor)
         ? *position_ : POINT{work.right - width_ - MulDiv(16, dpi_, 96), work.bottom - height_ - MulDiv(16, dpi_, 96)};
     const int x = std::clamp<int>(desired.x, work.left, std::max<int>(work.left, work.right - width_));
     const int y = std::clamp<int>(desired.y, work.top, std::max<int>(work.top, work.bottom - height_));
@@ -420,6 +421,11 @@ LRESULT FloatingStatusBar::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     }
     case WM_LBUTTONDOWN: {
         if (GET_X_LPARAM(lParam) < MulDiv(15, dpi_, 96)) {
+            RECT bounds{};
+            if (!GetWindowRect(hwnd_, &bounds)) {
+                return 0;
+            }
+            dragStart_ = {bounds.left, bounds.top};
             dragOffset_ = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             SetCapture(hwnd_);
             dragging_ = GetCapture() == hwnd_;
@@ -440,19 +446,31 @@ LRESULT FloatingStatusBar::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             dragging_ = false;
             ReleaseCapture();
             RECT bounds{};
-            if (GetWindowRect(hwnd_, &bounds)) {
+            if (GetWindowRect(hwnd_, &bounds) && (bounds.left != dragStart_.x || bounds.top != dragStart_.y)) {
                 position_ = POINT{bounds.left, bounds.top};
                 if (!savePosition(*position_)) {
                     readSavedPosition();
                 }
+            } else {
+                readSavedPosition();
             }
         }
         return 0;
     case WM_CAPTURECHANGED:
-        dragging_ = false;
+        if (dragging_) {
+            dragging_ = false;
+            readSavedPosition();
+        }
         return 0;
     case WM_DISPLAYCHANGE:
+        place();
+        refreshVisibility();
+        return 0;
     case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        if (target_ && appearanceChanged) {
+            appearanceChanged();
+        }
         place();
         refreshVisibility();
         return 0;
