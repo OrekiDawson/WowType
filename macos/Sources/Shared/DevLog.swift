@@ -44,6 +44,20 @@ public enum DevLog {
         [path + ".1", path].filter { FileManager.default.fileExists(atPath: $0) }
     }
 
+    // 导出需要区分不存在的日志和无法读取的日志，避免静默丢失内容。
+    private static func existingFiles(_ path: String) throws -> [String] {
+        var result: [String] = []
+        for file in [path + ".1", path] {
+            var info = stat()
+            if lstat(file, &info) == 0 {
+                result.append(file)
+            } else if errno != ENOENT {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
+        return result
+    }
+
     /// 有多少条（一行一条）、一共多大。
     public static func summary(_ path: String) -> (count: Int, bytes: Int) {
         var count = 0
