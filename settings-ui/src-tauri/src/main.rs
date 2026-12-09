@@ -91,6 +91,8 @@ struct CandidateSettings {
     beta_updates: bool,
     settings_theme: String,
     settings_accent: String,
+    status_bar: BTreeMap<String, bool>,
+    status_bar_position_saved: bool,
     font_size_editable: bool,
     platform: String,
 }
@@ -160,10 +162,69 @@ impl Default for CandidateSettings {
             beta_updates: false,
             settings_theme: "System".into(),
             settings_accent: "Green".into(),
+            status_bar: status_bar_defaults().clone(),
+            status_bar_position_saved: false,
             font_size_editable: cfg!(any(target_os = "windows", target_os = "macos")),
             platform: env::consts::OS.into(),
         }
     }
+}
+
+fn status_bar_defaults() -> &'static BTreeMap<String, bool> {
+    static DEFAULTS: std::sync::OnceLock<BTreeMap<String, bool>> = std::sync::OnceLock::new();
+    DEFAULTS.get_or_init(|| {
+        if !cfg!(target_os = "windows") { return BTreeMap::new(); }
+        let spec: Value = serde_json::from_str(include_str!("../../../spec/config.json"))
+            .expect("valid settings specification");
+        spec["settings"].as_array().expect("settings definitions").iter().filter_map(|item| {
+            let key = item["key"].as_str()?;
+            if key == "FloatingStatusBar" || key.starts_with("StatusBar") {
+                return Some((key.to_owned(), item["default"].as_bool()?));
+            }
+            None
+        }).collect()
+    })
+}
+
+#[cfg(target_os = "windows")]
+mod status_bar_position {
+    use std::ffi::c_void;
+
+    const CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const REG_BINARY_ONLY: u32 = 8;
+    const POSITION_KEY: &str = "Software\\WowType\\FloatingStatusBar";
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(key: isize, subkey: *const u16, value: *const u16, flags: u32,
+                        value_type: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
+        fn RegDeleteKeyValueW(key: isize, subkey: *const u16, value: *const u16) -> i32;
+    }
+
+    fn wide(value: &str) -> Vec<u16> { value.encode_utf16().chain(std::iter::once(0)).collect() }
+
+    pub fn saved() -> bool {
+        let mut size = 0;
+        let status = unsafe {
+            RegGetValueW(CURRENT_USER, wide(POSITION_KEY).as_ptr(), wide("Position").as_ptr(),
+                         REG_BINARY_ONLY, std::ptr::null_mut(), std::ptr::null_mut(), &mut size)
+        };
+        status == 0 && size == 8
+    }
+
+    pub fn reset() -> Result<(), String> {
+        match unsafe { RegDeleteKeyValueW(CURRENT_USER, wide(POSITION_KEY).as_ptr(), wide("Position").as_ptr()) } {
+            0 | 2 | 3 => Ok(()),
+            _ => Err("Could not reset the status bar position".into()),
+        }
+    }
+}
+
+#[tauri::command]
+fn reset_status_bar_position() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    { return status_bar_position::reset(); }
+    #[cfg(not(target_os = "windows"))]
+    Err("The floating status bar is only available on Windows".into())
 }
 
 fn config_path() -> Result<PathBuf, String> {
@@ -1428,6 +1489,15 @@ fn load_settings() -> Result<CandidateSettings, String> {
     let path = config_path()?;
     let values = read_top_level(&path)?;
     let mut settings = CandidateSettings::default();
+    #[cfg(target_os = "windows")]
+    { settings.status_bar_position_saved = status_bar_position::saved(); }
+    for (key, enabled) in &mut settings.status_bar {
+        match values.get(key).map(String::as_str) {
+            Some("True") => *enabled = true,
+            Some("False") => *enabled = false,
+            _ => {}
+        }
+    }
     if let Some(value) = values.get("CandidateLayout") {
         if matches!(value.as_str(), "Horizontal" | "Vertical") {
             settings.layout.clone_from(value);
@@ -1608,7 +1678,7 @@ fn save_setting_with_policy(
             | "FuzzyZh" | "FuzzyCh" | "FuzzySh" | "FuzzyNL" | "FuzzyFH" | "FuzzyRL" | "FuzzyAn" | "FuzzyEn"
             | "FuzzyIn" | "FuzzyIan" | "FuzzyUan" | "FuzzyUn" | "FuzzyAnAi" | "FuzzyHuangWang" | "FuzzyUnIong"
             | "FuzzyEngOng" | "TypoCorrection" | "RareExtChars" | "InlineSpaceSeparator" | "AutoSpace" | "AutoSpaceLetters" | "AutoSpaceDigits" | "AutoPairPunct" | "DateTime" | "Calculator" | "Toolbar" | "ClipboardHistory" | "EmojiSuggest" | "Voice" | "VoiceCopy" | "TypingStats" | "CheckUpdate" | "BetaUpdates" | "Translate" | "TranslateFormal" | "TranslateOneShot"
-    ) {
+    ) || status_bar_defaults().contains_key(&key) {
         if !matches!(value.as_str(), "True" | "False") {
             return Err("Invalid boolean setting".into());
         }
@@ -1736,6 +1806,7 @@ fn main() {
             load_settings,
             default_settings,
             save_setting,
+            reset_status_bar_position,
             load_custom_words,
             dictionary_sources,
             open_dictionary_homepage,

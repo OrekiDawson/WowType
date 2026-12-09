@@ -22,6 +22,7 @@ type Settings = {
   translate: boolean; translateTarget: string; translateFormal: boolean; translateOneShot: boolean;
   typingStats: boolean; checkUpdate: boolean; betaUpdates: boolean;
   settingsTheme: string; settingsAccent: string; fontSizeEditable: boolean; platform: string;
+  statusBar: Record<string, boolean>; statusBarPositionSaved: boolean;
 };
 type CustomWord = { code: string; word: string; frequency?: string | null; extra_columns?: string | null };
 type CustomWordEdit =
@@ -107,10 +108,26 @@ const booleanProperties: Record<string, keyof Settings> = {
   EmojiSuggest: "emojiSuggest", Voice: "voice", VoiceCopy: "voiceCopy", TypingStats: "typingStats", CheckUpdate: "checkUpdate", BetaUpdates: "betaUpdates", Translate: "translate", TranslateFormal: "translateFormal", TranslateOneShot: "translateOneShot",
 };
 
+const statusBarOptions: Array<[string, string]> = [
+  ["FloatingStatusBar", "statusBar.show"],
+  ["StatusBarCompact", "statusBar.compact"],
+  ["StatusBarHideFullscreen", "statusBar.hideFullscreen"],
+];
+const statusBarFeatures: Array<[string, string]> = [
+  ["StatusBarVoice", "switch.voice"],
+  ["StatusBarEmoji", "statusBar.emoji"],
+  ["StatusBarClipboard", "switch.clipboardHistory"],
+  ["StatusBarTranslate", "switch.translate"],
+];
+const statusBarKeys = [...statusBarOptions, ...statusBarFeatures].map(([key]) => key);
+
 const searchCatalog: Array<{ target: string; label: string; help: string; page: SettingsPage }> = [
   { target: "locale", label: "field.language", help: "", page: "general" },
   { target: "SettingsTheme", label: "field.theme", help: "", page: "appearance" },
   { target: "SettingsAccent", label: "field.accent", help: "", page: "appearance" },
+  ...[...statusBarOptions, ...statusBarFeatures].map(([target, label]) => ({ target, label, help: "", page: "appearance" as const })),
+  { target: "group.statusBar", label: "group.statusBar", help: "", page: "appearance" },
+  { target: "StatusBarPosition", label: "statusBar.resetPosition", help: "", page: "appearance" },
   { target: "CheckUpdate", label: "switch.checkUpdate", help: "help.checkUpdate", page: "update" },
   { target: "BetaUpdates", label: "switch.betaUpdates", help: "help.betaUpdates", page: "update" },
   { target: "CandidateLayout", label: "field.layout", help: "", page: "candidates" },
@@ -339,6 +356,7 @@ function currentConfigValue(key: string, config = settings): string | undefined 
   if (key === "SettingsAccent") return config.settingsAccent;
   if (key === "PageSize") return String(config.pageSize);
   if (key === "CandidateFontSize") return String(config.fontSize);
+  if (config.statusBar && Object.hasOwn(config.statusBar, key)) return config.statusBar[key] ? "True" : "False";
   if (key.startsWith("Fuzzy") && key !== "Fuzzy") return config.fuzzyPairs[key] ? "True" : "False";
   const property = selectProperties[key] ?? booleanProperties[key];
   if (!property) return undefined;
@@ -347,7 +365,8 @@ function currentConfigValue(key: string, config = settings): string | undefined 
 }
 
 function rememberLoadedValues() {
-  const keys = new Set([...Object.keys(selectProperties), ...Object.keys(booleanProperties), ...Object.keys(settings.fuzzyPairs), "SettingsTheme", "SettingsAccent", "PageSize", "CandidateFontSize"]);
+  const keys = new Set([...Object.keys(selectProperties), ...Object.keys(booleanProperties), ...Object.keys(settings.fuzzyPairs),
+    ...Object.keys(settings.statusBar ?? {}), "SettingsTheme", "SettingsAccent", "PageSize", "CandidateFontSize"]);
   for (const key of keys) {
     const value = currentConfigValue(key);
     if (value !== undefined) persistedValues.set(key, value);
@@ -360,6 +379,7 @@ function applySettingValue(key: string, value: string) {
   else if (key === "PageSize") settings.pageSize = Number(value);
   else if (key === "CandidateFontSize") settings.fontSize = Number(value);
   else if (key === "VoiceSilenceTimeout") settings.voiceSilenceTimeout = Number(value);
+  else if (settings.statusBar && Object.hasOwn(settings.statusBar, key)) settings.statusBar[key] = value === "True";
   else if (key.startsWith("Fuzzy") && key !== "Fuzzy") settings.fuzzyPairs[key] = value === "True";
   else {
     const property = selectProperties[key] ?? booleanProperties[key];
@@ -506,17 +526,17 @@ function refreshResetControls() {
   });
 }
 
-function addResetControl(anchor: HTMLElement, label: string, keys: string[], pageReset = false) {
+function addResetControl(anchor: HTMLElement, label: string, keys: string[], pageReset = false, caption?: string) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "setting-reset";
   button.dataset.resetKeys = keys.join(" ");
-  button.title = `${t("action.restoreDefault")} · ${label}`;
+  button.title = `${caption ?? t("action.restoreDefault")} · ${label}`;
   button.setAttribute("aria-label", button.title);
   button.innerHTML = icon("restart_alt");
-  if (pageReset) {
+  if (pageReset || caption) {
     button.classList.add("page-reset");
-    button.append(document.createTextNode(t("action.resetPage")));
+    button.append(document.createTextNode(caption ?? t("action.resetPage")));
   }
   button.addEventListener("click", async () => {
     const page = currentPage;
@@ -576,6 +596,8 @@ function mountResetControls() {
   });
   const heading = root.querySelector<HTMLElement>(".page-heading-copy");
   if (heading && pageKeys.length) addResetControl(heading, t(pageTitleKeys[currentPage]), pageKeys, true);
+  const statusBarHeading = root.querySelector<HTMLElement>("#status-bar-heading");
+  if (statusBarHeading) addResetControl(statusBarHeading, t("group.statusBar"), statusBarKeys, false, t("statusBar.resetGroup"));
 }
 
 function setLanguage(value: string) {
@@ -811,6 +833,8 @@ function searchResultMarkup() {
   const query = searchQuery.trim().toLocaleLowerCase(locale);
   if (!query) return "";
   const items = searchCatalog.filter(({ target, label, help, page }) => {
+    if (!(settings.platform === "windows" && settings.statusBar) &&
+        (statusBarKeys.includes(target) || target === "group.statusBar" || target === "StatusBarPosition")) return false;
     if (target === "ClearStats" && !statsReport.days.length) return false;
     if (target === "CandidateFontSize" && !settings.fontSizeEditable) return false;
     if ((target.startsWith("Shuangpin") || target === "ShuangpinScheme") && settings.inputScheme !== "Shuangpin") return false;
@@ -925,6 +949,19 @@ function appearancePage() {
   return `<section class="card">
     ${segmentedRow("SettingsTheme", "field.theme", "", [["System","option.system"],["Light","option.light"],["Dark","option.dark"]], settings.settingsTheme)}
     ${selectRow("SettingsAccent", "field.accent", "", [["Green","accent.Green"],["Blue","accent.Blue"],["Purple","accent.Purple"],["Orange","accent.Orange"],["Pink","accent.Pink"]], settings.settingsAccent)}
+  </section>${settings.platform === "windows" && settings.statusBar ? statusBarSection() : ""}`;
+}
+
+function statusBarSection() {
+  return `<section class="card" data-setting="group.statusBar" tabindex="-1" aria-labelledby="status-bar-heading">
+    <div class="card-heading"><h2 id="status-bar-heading">${t("group.statusBar")}</h2></div>
+    ${statusBarOptions.map(([key, label]) => switchRow(key, label, settings.statusBar[key])).join("")}
+    ${checkboxGroup("group.statusBarFeatures", statusBarFeatures.map(([key, label]) => [key, label, settings.statusBar[key]]))}
+    <div class="setting-row" data-setting="StatusBarPosition" tabindex="-1">
+      <span class="row-copy"><span class="row-title">${t("statusBar.position")}</span></span>
+      <button type="button" class="md3-update-button" id="reset-status-bar-position" ${settings.statusBarPositionSaved ? "" : "disabled"}>
+        ${icon("restart_alt")}${t("statusBar.resetPosition")}</button>
+    </div>
   </section>`;
 }
 
@@ -1431,7 +1468,8 @@ function bind() {
     const key = element.dataset.key!;
     const previous = persistedValues.get(key) ?? currentConfigValue(key) ?? "False";
     const property = booleanProperties[key];
-    if (key.startsWith("Fuzzy") && key !== "Fuzzy") settings.fuzzyPairs[key] = element.checked;
+    if (settings.statusBar && Object.hasOwn(settings.statusBar, key)) settings.statusBar[key] = element.checked;
+    else if (key.startsWith("Fuzzy") && key !== "Fuzzy") settings.fuzzyPairs[key] = element.checked;
     else if (property) (settings[property] as boolean) = element.checked;
     if (key === "Fuzzy") render();
     if (key === "TypingStats") { statsReport.enabled = element.checked; render(); }
@@ -1550,6 +1588,18 @@ function bind() {
     if (file) void importWords(file);
   });
   root.querySelector<HTMLButtonElement>("#export-words")?.addEventListener("click", () => void exportWords());
+  root.querySelector<HTMLButtonElement>("#reset-status-bar-position")?.addEventListener("click", async event => {
+    const button = event.currentTarget as HTMLButtonElement;
+    button.disabled = true;
+    try {
+      await invoke("reset_status_bar_position");
+      settings.statusBarPositionSaved = false;
+      status(t("statusBar.positionReset"));
+    } catch {
+      button.disabled = false;
+      status(t("statusBar.positionFailed"));
+    }
+  });
   root.querySelector<HTMLButtonElement>("#cancel-word-import")?.addEventListener("click", () => {
     if (pending.has("CustomWords") || saveFailures.get("CustomWords")?.reason !== "custom-word-import-write") return;
     retryWordEdit = undefined;
