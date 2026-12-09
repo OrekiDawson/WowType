@@ -4018,7 +4018,6 @@ fn ends_sentence(text: &str) -> bool {
         .any(|end| text.ends_with(end))
 }
 
-/// 单独的修饰键（Shift、Ctrl、Alt、Super、CapsLock、AltGr……）。
 /// 开发者模式的记录里一个候选：`t` 字、`p` 拼音、`n` 用掉输入的字节数、`k` 类别（引擎的词不写）。
 fn trace_candidate(candidate: &Candidate) -> Value {
     let mut out = json!({"t": candidate.text, "n": candidate.consumed});
@@ -4078,6 +4077,7 @@ fn key_token(key: &Key) -> String {
     prefix + &name
 }
 
+/// 单独的修饰键（Shift、Ctrl、Alt、Super、CapsLock、AltGr……）。
 fn is_modifier_keysym(sym: u32) -> bool {
     (0xffe1..=0xffee).contains(&sym) || (0xfe01..=0xfe13).contains(&sym)
 }

@@ -1,5 +1,5 @@
 // Windows 外壳的按键测试：用假的输入框把按键喂给 Composer，看上屏、编辑区、候选框。
-// 不依赖 windows.h，Linux 和 Windows 都跑（windows/test.sh、CI 的 Windows 任务）。
+// 共享按键用例在 Linux 和 Windows 都跑；导出权限只在 Windows 验证。
 //
 //   wowtype-windows-harness [lexicon.tsv]
 //
@@ -17,6 +17,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include "../src/settings/devlog_export.h"
+#include <aclapi.h>
+#endif
 
 #include "composer.h"
 #include "config.h"
@@ -1357,6 +1362,40 @@ int main(int argc, char **argv) {
         check(wowtype_devlog_configure(nullptr, 0) == 0 && wowtype_devlog_enabled() == 0, "关上开发者模式");
         type(*c, "nihao ");
         check(lines().size() == 1, "开发者模式关掉以后不再记");
+#ifdef _WIN32
+        const auto source = (dir / "devlog.jsonl").wstring();
+        const auto output = dir / L"打字记录导出.jsonl";
+        const auto reserved = dir / "DEVLOG.JSONL.1";
+        check(exportDevlogFiles(source, reserved.wstring()).status == DevlogExportStatus::SourceDestination
+                  && !std::filesystem::exists(reserved), "导出不能占用尚不存在的轮转槽位");
+        std::ofstream(output) << "previous";
+        const auto exported = exportDevlogFiles(source, output.wstring());
+        check(exported.status == DevlogExportStatus::Success && exported.lines == 1, "导出一条打字记录");
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        PACL acl = nullptr;
+        PSID owner = nullptr;
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        void *ace = nullptr;
+        const DWORD aclStatus = GetNamedSecurityInfoW(output.c_str(), SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor);
+        check(aclStatus == ERROR_SUCCESS && acl && acl->AceCount == 1 && owner
+                  && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED)
+                  && GetAce(acl, 0, &ace) && static_cast<ACE_HEADER *>(ace)->AceType == ACCESS_ALLOWED_ACE_TYPE
+                  && EqualSid(owner, &static_cast<ACCESS_ALLOWED_ACE *>(ace)->SidStart),
+              "导出替换成功后仅允许文件所有者访问");
+        LocalFree(descriptor);
+        DevlogHandle locked(CreateFileW(source.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr));
+        check(locked.get() != INVALID_HANDLE_VALUE
+                  && exportDevlogFiles(source, output.wstring()).status == DevlogExportStatus::Error,
+              "源记录无法读取时导出失败");
+        locked.close();
+        std::ifstream saved(output);
+        std::string savedLine;
+        std::getline(saved, savedLine);
+        check(got.size() == 1 && savedLine == got[0], "读源失败时原导出保持不变");
+#endif
         check(wowtype_devlog_clear(devlog.c_str()) == 0 && lines().empty(), "清空打字记录");
         wowtype_devlog_set_app(nullptr);
     }

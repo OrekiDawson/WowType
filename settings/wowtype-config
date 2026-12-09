@@ -927,15 +927,29 @@ def clear_devlog(path=None):
 
 def export_devlog(dest, path=None):
     """把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。"""
+    import tempfile
+
+    path = path or DEVLOG_FILE
     files = devlog_files(path)
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        os.chmod(dest, 0o600)
-        for name in files:
-            with open(name, "rb") as f:
-                shutil.copyfileobj(f, out)
-    with open(dest, "rb") as f:
-        return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
+    protected = {os.path.realpath(path), os.path.realpath(path + ".1")}
+    if os.path.realpath(dest) in protected:
+        raise OSError("导出目标不能是原始打字记录")
+    if os.path.exists(dest) and any(os.path.samefile(dest, name) for name in files):
+        raise OSError("导出目标不能是原始打字记录")
+    fd, temporary = tempfile.mkstemp(prefix=".wowtype-devlog-", dir=os.path.dirname(os.path.abspath(dest)))
+    try:
+        count = 0
+        with os.fdopen(fd, "wb") as out:
+            for name in files:
+                with open(name, "rb") as source:
+                    for chunk in iter(lambda: source.read(1 << 20), b""):
+                        out.write(chunk)
+                        count += chunk.count(b"\n")
+        os.replace(temporary, dest)
+        return count
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def devlog_size(n):
@@ -956,6 +970,13 @@ def devlog_self_test():
         assert devlog_files(path) == [path + ".1", path]
         count, size = devlog_summary(path)
         assert count == 3 and size == os.path.getsize(path) + os.path.getsize(path + ".1"), (count, size)
+        empty_path = os.path.join(tmp, "empty-devlog.jsonl")
+        for reserved in (empty_path, empty_path + ".1"):
+            try:
+                export_devlog(reserved, empty_path)
+                raise AssertionError("不能占用活动或轮转日志路径")
+            except OSError:
+                assert not os.path.exists(reserved)
         # 导出：旧的在前合成一个，只有自己能读
         dest = os.path.join(tmp, "out.jsonl")
         assert export_devlog(dest, path) == 3
@@ -963,6 +984,20 @@ def devlog_self_test():
             texts = [json.loads(line).get("text") for line in f]
         assert texts == ["旧", "你好", "你好"], texts
         assert os.stat(dest).st_mode & 0o777 == 0o600
+        previous_export = open(dest, "rb").read()
+        from unittest import mock
+        real_open = open
+        def fail_reading_active_log(name, *args, **kwargs):
+            if os.fspath(name) == path:
+                raise PermissionError("simulated log read failure")
+            return real_open(name, *args, **kwargs)
+        try:
+            with mock.patch("builtins.open", side_effect=fail_reading_active_log):
+                export_devlog(dest, path)
+                raise AssertionError("读取源日志失败时导出应中止")
+        except PermissionError:
+            assert open(dest, "rb").read() == previous_export
+            assert not any(name.startswith(".wowtype-devlog-") for name in os.listdir(tmp))
         clear_devlog(path)
         assert devlog_files(path) == [] and devlog_summary(path) == (0, 0)
         assert export_devlog(dest, path) == 0 and os.path.getsize(dest) == 0
