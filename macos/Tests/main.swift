@@ -2987,6 +2987,13 @@ func checkDevLog() {
           "导出拒绝覆盖原日志及其硬链接，保留原记录")
     unlink(alias)
 
+    let emptyPath = dir + "/empty-devlog.jsonl"
+    let emptyActiveRejected = (try? DevLog.export(from: emptyPath, to: emptyPath)) == nil
+    let emptyRotatedRejected = (try? DevLog.export(from: emptyPath, to: emptyPath + ".1")) == nil
+    check(emptyActiveRejected && emptyRotatedRejected
+          && access(emptyPath, F_OK) != 0 && access(emptyPath + ".1", F_OK) != 0,
+          "没有源日志时也拒绝占用活动和轮转日志路径")
+
     // 关掉以后不再记；清空删掉两份
     DevLog.apply(enabled: false, path: path)
     type(c, "nihao ")
