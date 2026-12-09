@@ -1,6 +1,6 @@
 # WowType 跨平台全面接管完整任务书
 
-**2026-12-09 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果，不重复 `/goal`。本任务书维护现行目标、待办及验收，历史由 Git、Issue/PR 和版本记录保存。Space 为权威任务书，GitHub 后备版本与长期规则位于个人 Fork 的 [docs/settings-center-ia 分支](https://github.com/OrekiDawson/WowType/tree/docs/settings-center-ia)：[任务书](https://github.com/OrekiDawson/WowType/blob/docs/settings-center-ia/docs/TASKBOOK.md)、[AGENTS.md](https://github.com/OrekiDawson/WowType/blob/docs/settings-center-ia/AGENTS.md)。规则尚未合入 main 时直接读取该分支；合格合并后使用经核实包含本版的 main。无法访问 Space 不阻塞本地开发。以实际远端、用户最新要求及适用长期规则为准，不宣称未验证的同步或交付。
+**2026-12-10 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果。本任务书维护现行目标、待办及验收，历史由 Git、Issue、PR 和发行记录保存。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口，GitHub 执行副本和长期规则见[治理 PR #14](https://github.com/OrekiDawson/WowType/pull/14)的[任务书](https://github.com/OrekiDawson/WowType/blob/codex/gui-design-governance/docs/TASKBOOK.md)及 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/codex/gui-design-governance/AGENTS.md)。合格合并后使用经核实包含本版的 main。Space 暂不可达时按当前用户要求和可核实的 GitHub 执行副本继续。
 
 ## 1. 项目与开发目标
 
@@ -58,7 +58,13 @@
 
 每次上游更新后优先收口实际存在的主干同步 PR；历史编号仅供追溯，已合并事项不得重开。核实最新 upstream/main、个人 main、PR HEAD 和共同祖先后，只保留上游更新、必要冲突处理、Fork 治理及同步或安全合并所必需的最小兼容性修复。
 
-开发者日志权限与导出、后台 I/O、输入排序、双拼学习、修饰键退格等独立缺陷按真实依赖推进。调整同步 PR 前，将有效代码、测试、作者归属和原提交保存在可恢复分支，等价验证后采用上游实现并清理重复代码。达到开放 PR 上限时先保存独立分支。同步验收覆盖实际受影响的路径，独立缺陷验收随各自交付。保持 CI、Kody 和 Ruleset 门禁，先按当前差异核实审查覆盖，再合并并跟进适用 CD。
+开发者日志权限与导出、后台 I/O、输入排序、双拼学习、修饰键退格等独立缺陷按真实依赖推进。调整同步 PR 前，将有效代码、测试、作者归属和原提交保存在可恢复分支，按双向上游协作的同步基线及等价验证要求采用上游实现，再清理重复代码。达到开放 PR 上限时先保存独立分支。同步验收覆盖实际受影响的路径，独立缺陷验收随各自交付。保持 CI、Kody 和 Ruleset 门禁，先按当前差异核实审查覆盖，再合并并跟进适用 CD。
+
+### P0：双向上游协作
+
+按[长期规则](../AGENTS.md#双向上游协作p0长期强制)执行。设计和实现时评估能否独立贡献上游，核对已有 Issue、Discussion、PR 及实现，优先复用现有入口。通用设计需要早期反馈时提供说明及实际界面截图。功能与修复以现有对应 PR 或独立原子 PR 交付，按上游贡献约定说明用户价值及验证结果。私人配置与内部治理文件保留在 Fork。
+
+等待上游期间推进下游独立任务，合理意见同步到两端，暂未采纳的改进保持模块化。确认上游正式实现已进入下游同步基线，并验证实际行为、兼容性和用户数据与现有补丁等价后，再删除被替代的下游补丁。在任务记录中核对上游合入及下游同步是否完成，由上游维护者决定合并。
 
 ## 4. P0：支持范围与测试矩阵解耦
 
