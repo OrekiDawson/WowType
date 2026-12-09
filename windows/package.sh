@@ -34,6 +34,7 @@ for f in words.lm nnlm.bin; do
   if [[ -f "$DATA/$f" ]]; then cp "$DATA/$f" "$pkg/data/"; fi
 done
 cp core/data/s2t.tsv core/data/OPENCC-LICENSE "$pkg/data/"
+cp windows/res/MATERIAL-SYMBOLS-LICENSE.txt "$pkg/data/"
 for f in LICENSE SOURCE.txt VERSION; do
   if [[ -f "$DATA/$f" ]]; then cp "$DATA/$f" "$pkg/data/DATA-${f}"; fi
 done
@@ -56,7 +57,7 @@ WowType ${VERSION}（Windows ${ARCH}，开发中的第一阶段，没有在很�
 EOF
 
 # 安装包里只能有这些文件
-allowed='^(wowtype\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
+allowed='^(wowtype\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|MATERIAL-SYMBOLS-LICENSE\.txt|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
 bad=$(cd "$pkg" && find . -mindepth 1 | sed 's#^\./##' | grep -Ev "$allowed" || true)
 if [[ -n "$bad" ]]; then
   echo "安装包里有不该带的文件：" >&2

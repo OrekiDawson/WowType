@@ -178,6 +178,13 @@ const std::vector<SettingDef> &settingDefs() {
         // 设置窗口自己的主题、强调色（输入法不读），可选值和名字见 look.h
         {"SettingsTheme", T::Enum, "System", 0, 0, {"System", "Light", "Dark"}},
         {"SettingsAccent", T::Enum, "Green", 0, 0, {"Green", "Blue", "Purple", "Orange", "Pink"}},
+        {"FloatingStatusBar", T::Bool, "False"},
+        {"StatusBarCompact", T::Bool, "False"},
+        {"StatusBarHideFullscreen", T::Bool, "True"},
+        {"StatusBarVoice", T::Bool, "True"},
+        {"StatusBarEmoji", T::Bool, "True"},
+        {"StatusBarClipboard", T::Bool, "True"},
+        {"StatusBarTranslate", T::Bool, "True"},
         {"Translate", T::Bool, "False"},
         {"TranslateTarget", T::Enum, "en", 0, 0,
          {"en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "th", "id", "ar"}},

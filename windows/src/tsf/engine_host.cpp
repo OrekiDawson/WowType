@@ -144,6 +144,50 @@ void EngineHost::loadConfig() {
     }
 }
 
+bool EngineHost::saveSetting(const char *key, std::string_view value) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const std::wstring directory = dataDir();
+    if (directory.empty() ||
+        (!CreateDirectoryW(directory.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)) {
+        return false;
+    }
+    const std::wstring path = configPath();
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES && GetLastError() != ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    const FILETIME stamp = fileStamp(path);
+    bool readable = false;
+    const std::string raw = readFileUtf8(path, readable);
+    if (attributes != INVALID_FILE_ATTRIBUTES && !readable) {
+        return false;
+    }
+    const Config before = readable ? Config::parse(raw) : Config();
+    Config updated = before;
+    updated.setValue(key, value);
+    if (updated.value(key) != value) {
+        return false;
+    }
+    if (updated == before) {
+        return true;
+    }
+    wchar_t staged[MAX_PATH]{};
+    if (!GetTempFileNameW(directory.c_str(), L"wty", 0, staged)) {
+        return false;
+    }
+    std::ofstream output(staged, std::ios::binary | std::ios::trunc);
+    output << updated.merged(before, readable ? &raw : nullptr);
+    output.close();
+    const bool saved = output && sameStamp(fileStamp(path), stamp) &&
+        MoveFileExW(staged, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!saved) {
+        DeleteFileW(staged);
+        return false;
+    }
+    loadConfig();
+    return true;
+}
+
 void EngineHost::checkForChanges() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (configGeneration_ == 0 || !sameStamp(fileStamp(configPath()), configStamp_)) {

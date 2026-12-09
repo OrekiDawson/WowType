@@ -72,6 +72,7 @@ public:
                    int silenceMs = 1500);
     const std::optional<VoiceKey> &key() const { return key_; }
     bool active() const { return showing_; }
+    bool available() const { return handle_ && key_ && ready(); }
 
     /// 语音键按下（down）/ 松开。返回 true 表示吃掉这个键。repeat 是按住不放的自动重复。
     bool press(bool down, bool repeat, bool composing, VoiceHost *host);

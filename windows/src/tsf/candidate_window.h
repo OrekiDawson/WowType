@@ -38,6 +38,7 @@ public:
     void show(const CandidatePage &page, const RECT &anchor, int fontSize);
     void hide();
     bool visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
+    static bool systemDarkMode();
 
     void setTimer(UINT_PTR id, UINT ms);
     void killTimer(UINT_PTR id);

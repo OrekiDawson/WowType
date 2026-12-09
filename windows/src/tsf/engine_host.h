@@ -40,6 +40,7 @@ public:
 
     /// 看看设置文件、自定义词改了没有（按键时调，只比文件的修改时间）。改了 configGeneration 加一。
     void checkForChanges();
+    bool saveSetting(const char *key, std::string_view value);
     const Config &config() const { return config_; }
     uint64_t configGeneration() const { return configGeneration_; }
 

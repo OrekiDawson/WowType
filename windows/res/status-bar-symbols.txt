@@ -1,0 +1,6 @@
+Google Material Symbols Rounded
+https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont
+
+Apache License 2.0. See MATERIAL-SYMBOLS-LICENSE.txt.
+Local TTF subset for the floating status bar: content_paste, mic, mood, settings, translate.
+Axes: FILL=0, GRAD=0, opsz=20, wght=400.

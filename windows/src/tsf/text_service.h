@@ -25,6 +25,7 @@
 namespace wowtype::tsf {
 
 class LangBarButton;
+class FloatingStatusBar;
 
 class TextService final : public ITfTextInputProcessorEx,
                           public ITfThreadMgrEventSink,
@@ -55,7 +56,7 @@ public:
     STDMETHODIMP OnPopContext(ITfContext *) override { return S_OK; }
 
     // ITfKeyEventSink
-    STDMETHODIMP OnSetFocus(BOOL) override { return S_OK; }
+    STDMETHODIMP OnSetFocus(BOOL foreground) override;
     STDMETHODIMP OnTestKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) override;
     STDMETHODIMP OnTestKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) override;
     STDMETHODIMP OnKeyDown(ITfContext *context, WPARAM wParam, LPARAM lParam, BOOL *eaten) override;
@@ -134,6 +135,7 @@ private:
     bool processKeyUp(ITfContext *context, WPARAM wParam, LPARAM lParam);
     /// 语音键：是就交给 VoiceInput（返回吃没吃），不是返回 nullopt。
     std::optional<bool> voiceKey(ITfContext *context, WPARAM wParam, LPARAM lParam, bool down);
+    bool pressVoice(ITfContext *context, bool down, bool repeat);
     void readSurroundings(ITfContext *context);
     /// 把排着的 ops_ 和候选框交给一个编辑会话做掉（能同步就同步）。
     void flush(ITfContext *context);
@@ -151,6 +153,8 @@ private:
     /// 刚拿回焦点（从别的应用切回来）。换了就按 WindowMode 定一次中 / 英（不弹提示）；打到一半的不动。
     void noteWindow(HWND window, bool appChanged);
     void modeChanged();
+    void updateFloatingStatusBar();
+    void showStatusBarMenu(POINT position);
     void showModeHint();
     void onTimer(UINT_PTR id);
     bool keyboardDisabled(ITfContext *context);
@@ -176,6 +180,8 @@ private:
 
     std::unique_ptr<Composer> composer_;
     std::unique_ptr<CandidateWindow> window_;
+    std::unique_ptr<FloatingStatusBar> statusBar_;
+    bool foregroundInput_ = true;
     LangBarButton *langBar_ = nullptr;
     uint64_t configGeneration_ = 0;
     /// 上一次用 WowType 的顶层窗口（WindowMode）；还没有是 nullptr

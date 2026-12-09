@@ -11,6 +11,7 @@
 #endif
 
 101 ICON "../../res/wowtype.ico"
+102 RCDATA "../../res/status-bar-symbols.ttf"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION WOWTYPE_VERSION_NUM

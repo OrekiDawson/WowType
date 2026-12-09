@@ -33,8 +33,12 @@ Palette palette(bool dark) {
             D2D1::ColorF(0x8A8A8A), D2D1::ColorF(0x0EAF76), D2D1::ColorF(0xFFFFFF)};
 }
 
-/// 系统的「应用模式」是深色时候选框也用深色。
-bool systemDark() {
+bool contains(const D2D1_RECT_F &r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
+
+} // namespace
+
+/// 候选框和状态栏读取同一个系统应用模式。
+bool CandidateWindow::systemDarkMode() {
     DWORD value = 1;
     DWORD size = sizeof value;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -43,10 +47,6 @@ bool systemDark() {
     }
     return value == 0;
 }
-
-bool contains(const D2D1_RECT_F &r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
-
-} // namespace
 
 CandidateWindow::~CandidateWindow() {
     if (hwnd_) {
@@ -248,7 +248,7 @@ void CandidateWindow::show(const CandidatePage &page, const RECT &anchor, int fo
     }
     page_ = page;
     fontSize_ = std::clamp(fontSize, 10, 40);
-    dark_ = systemDark();
+    dark_ = systemDarkMode();
     if (!ensureResources()) {
         return;
     }
