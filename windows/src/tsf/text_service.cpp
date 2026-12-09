@@ -1261,6 +1261,10 @@ void TextService::updateFloatingStatusBar() {
         statusBar_ = std::make_unique<FloatingStatusBar>();
         statusBar_->invoke = [this](UINT id) { menuCommand(id); };
         statusBar_->openMenu = [this](POINT position) { showStatusBarMenu(position); };
+        statusBar_->appearanceChanged = [this] {
+            std::lock_guard<std::recursive_mutex> lock(EngineHost::instance().mutex());
+            updateFloatingStatusBar();
+        };
     }
     std::vector<FloatingStatusBar::Action> actions{
         {FloatingStatusBar::brandButton, L"菜单", L"WowType 菜单"},

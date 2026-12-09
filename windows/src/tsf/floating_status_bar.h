@@ -33,6 +33,7 @@ public:
 
     std::function<void(UINT)> invoke;
     std::function<void(POINT)> openMenu;
+    std::function<void()> appearanceChanged;
 
 private:
     bool create(HWND target);
@@ -57,6 +58,7 @@ private:
     std::vector<HWND> buttons_;
     std::optional<POINT> position_;
     POINT dragOffset_{};
+    POINT dragStart_{};
     bool dragging_ = false;
     bool dark_ = false;
     bool compact_ = false;
