@@ -328,6 +328,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     }
     // 记下现在的窗口：切到 WowType 的这一下按上面的 InitialMode，之后换了窗口、应用再按 WindowMode（#254）
     lastWindow_ = topLevelWindow(focus.Get());
+    foregroundInput_ = true;
     updateFloatingStatusBar();
     // 剪贴板历史（设置里打开时）：切到输入法时看一眼（和另两端一样）
     host.sampleClipboard();
@@ -339,8 +340,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
 STDMETHODIMP TextService::Deactivate() {
     auto &host = EngineHost::instance();
     std::lock_guard<std::recursive_mutex> lock(host.mutex());
+    foregroundInput_ = false;
     statusBar_.reset();
-    foregroundInput_ = true;
     host.voice().cancel(this);
     endComposition();
     if (window_) {
@@ -1187,6 +1188,7 @@ void TextService::noteWindow(HWND window, bool appChanged) {
 STDMETHODIMP TextService::OnSetThreadFocus() {
     std::lock_guard<std::recursive_mutex> lock(EngineHost::instance().mutex());
     adviseKeyEventSink();
+    EngineHost::instance().checkForChanges();
     // 从别的应用切回来：设了「默认中/英文」就定一次（WindowMode，#254）
     ComPtr<ITfDocumentMgr> focus;
     if (threadMgr_ && SUCCEEDED(threadMgr_->GetFocus(&focus)) && focus) {
