@@ -17,21 +17,40 @@ constexpr wchar_t kWindowClass[] = L"WowType.FloatingStatusBar";
 constexpr UINT_PTR kVisibilityTimer = 1;
 constexpr WORD kSymbolResource = 102;
 
-bool writePreference(const wchar_t *name, DWORD kind, const void *data, DWORD size) {
+// TSF runs inside other apps. Scope DPI awareness to the status bar's Win32 calls.
+class ScopedStatusDpi {
+public:
+    ScopedStatusDpi() : previous_(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {}
+    ~ScopedStatusDpi() {
+        if (previous_) {
+            SetThreadDpiAwarenessContext(previous_);
+        }
+    }
+
+private:
+    DPI_AWARENESS_CONTEXT previous_;
+};
+
+bool savePosition(const POINT &position) {
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kPlacementKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) !=
         ERROR_SUCCESS) {
         return false;
     }
-    const bool saved = RegSetValueExW(key, name, 0, kind, static_cast<const BYTE *>(data), size) == ERROR_SUCCESS;
+    const bool saved = RegSetValueExW(key, L"Position", 0, REG_BINARY, reinterpret_cast<const BYTE *>(&position),
+                                      sizeof position) == ERROR_SUCCESS;
     RegCloseKey(key);
     return saved;
 }
 
-bool readPreference(const wchar_t *name, DWORD type, void *data, DWORD size) {
-    const DWORD expected = size;
-    return RegGetValueW(HKEY_CURRENT_USER, kPlacementKey, name, type, nullptr, data, &size) == ERROR_SUCCESS &&
-           size == expected;
+std::optional<POINT> loadPosition() {
+    POINT position{};
+    DWORD size = sizeof position;
+    if (RegGetValueW(HKEY_CURRENT_USER, kPlacementKey, L"Position", RRF_RT_REG_BINARY, nullptr, &position, &size)
+        == ERROR_SUCCESS && size == sizeof position) {
+        return position;
+    }
+    return std::nullopt;
 }
 
 bool fullscreen(HWND target, HMONITOR monitor) {
@@ -71,6 +90,7 @@ FloatingStatusBar::~FloatingStatusBar() {
 }
 
 bool FloatingStatusBar::create(HWND target) {
+    const ScopedStatusDpi dpi;
     WNDCLASSW windowClass{};
     windowClass.hInstance = g_module;
     windowClass.lpfnWndProc = windowProc;
@@ -115,9 +135,7 @@ void FloatingStatusBar::update(HWND target, const std::vector<Action> &actions, 
     const bool targetChanged = target_ != target;
     target_ = target;
     if (targetChanged) {
-        POINT saved{};
-        position_ = readPreference(L"Position", RRF_RT_REG_BINARY, &saved, sizeof saved)
-            ? std::optional<POINT>(saved) : std::nullopt;
+        position_ = loadPosition();
     }
     const bool densityChanged = compact_ != compact;
     compact_ = compact;
@@ -163,7 +181,7 @@ void FloatingStatusBar::update(HWND target, const std::vector<Action> &actions, 
         actions_ = actions;
     }
     if (controlsChanged || densityChanged) {
-        layout();
+        layout(GetDpiForWindow(hwnd_));
     } else if (targetChanged) {
         place();
     }
@@ -178,23 +196,36 @@ void FloatingStatusBar::update(HWND target, const std::vector<Action> &actions, 
 
 void FloatingStatusBar::hide() {
     target_ = nullptr;
+    targetMonitor_ = nullptr;
     if (hwnd_) {
+        if (dragging_ && GetCapture() == hwnd_) {
+            ReleaseCapture();
+        }
         KillTimer(hwnd_, kVisibilityTimer);
         ShowWindow(hwnd_, SW_HIDE);
     }
 }
 
+bool FloatingStatusBar::hasSavedPosition() { return loadPosition().has_value(); }
+
 void FloatingStatusBar::resetPosition() {
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kPlacementKey, L"Position");
-    position_.reset();
-    place();
 }
 
-void FloatingStatusBar::layout() {
-    dpi_ = GetDpiForWindow(hwnd_);
-    if (dpi_ == 0) {
-        dpi_ = 96;
+void FloatingStatusBar::readSavedPosition() {
+    if (dragging_) {
+        return;
     }
+    const auto saved = loadPosition();
+    if (saved.has_value() != position_.has_value() ||
+        (saved && (saved->x != position_->x || saved->y != position_->y))) {
+        position_ = saved;
+        place();
+    }
+}
+
+void FloatingStatusBar::layout(UINT dpi) {
+    dpi_ = dpi ? dpi : USER_DEFAULT_SCREEN_DPI;
     HFONT updated = CreateFontW(-MulDiv(14, dpi_, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                 DEFAULT_PITCH, L"Microsoft YaHei UI");
@@ -234,9 +265,15 @@ void FloatingStatusBar::place() {
     if (!target_ || !hwnd_) {
         return;
     }
+    const ScopedStatusDpi dpi;
+    targetMonitor_ = MonitorFromWindow(target_, MONITOR_DEFAULTTONEAREST);
     HMONITOR monitor = position_ ? MonitorFromPoint(*position_, MONITOR_DEFAULTTONULL) : nullptr;
+    POINT cursor{};
+    if (dragging_ && GetCursorPos(&cursor)) {
+        monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    }
     if (!monitor) {
-        monitor = MonitorFromWindow(target_, MONITOR_DEFAULTTONEAREST);
+        monitor = targetMonitor_;
     }
     MONITORINFO info{sizeof(info)};
     if (!GetMonitorInfoW(monitor, &info)) {
@@ -255,7 +292,11 @@ void FloatingStatusBar::refreshVisibility() {
         hide();
         return;
     }
+    const ScopedStatusDpi dpi;
     const auto monitor = MonitorFromWindow(target_, MONITOR_DEFAULTTONEAREST);
+    if (monitor != targetMonitor_) {
+        place();
+    }
     const bool visible = !hideFullscreen_ || !fullscreen(target_, monitor);
     if (visible != (IsWindowVisible(hwnd_) != FALSE)) {
         ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
@@ -380,8 +421,8 @@ LRESULT FloatingStatusBar::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDOWN: {
         if (GET_X_LPARAM(lParam) < MulDiv(15, dpi_, 96)) {
             dragOffset_ = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            dragging_ = true;
             SetCapture(hwnd_);
+            dragging_ = GetCapture() == hwnd_;
         }
         return 0;
     }
@@ -401,7 +442,9 @@ LRESULT FloatingStatusBar::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             RECT bounds{};
             if (GetWindowRect(hwnd_, &bounds)) {
                 position_ = POINT{bounds.left, bounds.top};
-                writePreference(L"Position", REG_BINARY, &*position_, sizeof(POINT));
+                if (!savePosition(*position_)) {
+                    readSavedPosition();
+                }
             }
         }
         return 0;
@@ -413,12 +456,27 @@ LRESULT FloatingStatusBar::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         place();
         refreshVisibility();
         return 0;
-    case WM_DPICHANGED:
-        layout();
+    case WM_DPICHANGED: {
+        const UINT nextDpi = HIWORD(wParam);
+        if (nextDpi && nextDpi != dpi_) {
+            if (dragging_) {
+                dragOffset_.x = MulDiv(dragOffset_.x, nextDpi, dpi_);
+                dragOffset_.y = MulDiv(dragOffset_.y, nextDpi, dpi_);
+                POINT cursor{};
+                if (GetCursorPos(&cursor)) {
+                    position_ = POINT{cursor.x - dragOffset_.x, cursor.y - dragOffset_.y};
+                }
+            }
+            layout(nextDpi);
+        }
         return 0;
+    }
     case WM_TIMER:
         if (wParam == kVisibilityTimer) {
             refreshVisibility();
+            if (target_) {
+                readSavedPosition();
+            }
         }
         return 0;
     case WM_NCDESTROY: {
