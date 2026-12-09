@@ -2966,13 +2966,26 @@ func checkDevLog() {
     check(DevLog.statusText(path: path, enabled: true).hasPrefix("2 条，")
           && DevLog.statusText(path: path, enabled: false).hasSuffix("（开发者模式关着，不再记新的）"),
           "打字记录的状态：有记录", DevLog.statusText(path: path, enabled: true))
+    chmod(path, 0o644)
+    check(DevLog.statusText(path: path, enabled: true).contains("权限过宽"), "日志权限过宽时提示不能追加")
+    chmod(path, 0o600)
 
     // 导出：旧的（.1）在前合成一个，只有自己能读
     writeFile(path + ".1", "{\"e\":\"commit\",\"text\":\"旧\"}\n")
     let out = dir + "/out.jsonl"
+    writeFile(out, "旧导出")
+    chmod(out, 0o644)
     let exported = (try? DevLog.export(from: path, to: out)) ?? -1
     var info = stat()
     check(exported == 3 && stat(out, &info) == 0 && info.st_mode & 0o777 == 0o600, "导出三条，只有自己能读", "\(exported)")
+    let alias = dir + "/source-link.jsonl"
+    let linked = link(path, alias) == 0
+    let samePathRejected = (try? DevLog.export(from: path, to: path)) == nil
+    let hardLinkRejected = linked && (try? DevLog.export(from: path, to: alias)) == nil
+    let rotatedRejected = (try? DevLog.export(from: path, to: path + ".1")) == nil
+    check(samePathRejected && rotatedRejected && hardLinkRejected && lines().count == 2,
+          "导出拒绝覆盖原日志及其硬链接，保留原记录")
+    unlink(alias)
 
     // 关掉以后不再记；清空删掉两份
     DevLog.apply(enabled: false, path: path)
