@@ -24,12 +24,13 @@ type Settings = {
   settingsTheme: string; settingsAccent: string; fontSizeEditable: boolean; platform: string;
   statusBar: Record<string, boolean>; statusBarPositionSaved: boolean;
 };
-type CustomWord = { code: string; word: string; frequency?: string | null; extra_columns?: string | null };
+type CustomWord = { code: string; word: string };
 type CustomWordEdit =
   | { kind: "add"; word: string; code: string }
   | { kind: "delete"; word: string }
   | { kind: "restore"; word: string; lines: string[] };
-type CustomWordEditResult = { rows: CustomWord[]; removed: string[] };
+type CustomWordsSnapshot = { rows: CustomWord[]; revision: string | null };
+type CustomWordEditResult = CustomWordsSnapshot & { removed: string[]; sourceRevision: string | null };
 type DictionarySource = {
   kind: "rimeIce" | "wanxiang" | "demo" | "unknown"; version?: string; homepage?: string;
   author?: string; license?: string; licenseText?: string;
@@ -61,6 +62,7 @@ let advancedInputOpen = false;
 let navigationOpen = false;
 let locatedSetting: string | undefined;
 let customWords: CustomWord[] = [];
+let customWordsRevision: string | null = null;
 let dictionarySources: DictionarySource[] | undefined;
 let wordEditMessage = "";
 let wordImportMessage = "";
@@ -77,6 +79,9 @@ let statusBarPositionResetting = false;
 let statsReport: StatsReport = { enabled: false, days: [], totalChars: 0, activeMs: 0 };
 let searchQuery = "";
 let wordQuery = "";
+let windowsWordSelection: { index: number; occurrences: number } | undefined;
+let windowsWordScroll = 0;
+const windowsWordRowHeight = 46;
 let newWordDraft = "";
 let newCodeDraft = "";
 let removedWord: { word: string; lines: string[] } | undefined;
@@ -87,6 +92,9 @@ let wordOperationVersion = 0;
 let saveMessage = "";
 let retryWordEdit: (() => Promise<void>) | undefined;
 const saveFailures = new Map<string, { value: string; reason: string }>();
+const shortcutResetKey = "ShortcutReset";
+type SettingChange = { key: string; value: string; previous?: string };
+let retryShortcutReset: SettingChange[] | undefined;
 let closeGuardBusy = false;
 let allowWindowClose = false;
 const writeQueues = new Map<string, Promise<boolean>>();
@@ -195,6 +203,10 @@ root.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
   const trigger = target.closest<HTMLButtonElement>(".select-trigger");
   if (trigger) {
+    if (trigger.getAttribute("aria-disabled") === "true") {
+      event.preventDefault();
+      return;
+    }
     const wrapper = trigger.closest<HTMLElement>(".select-control")!;
     const opening = trigger.getAttribute("aria-expanded") !== "true";
     root.querySelectorAll<HTMLElement>(".select-control.open").forEach((item) => {
@@ -219,22 +231,37 @@ root.addEventListener("click", (event) => {
     const wrapper = option.closest<HTMLElement>(".select-control")!;
     const select = wrapper.querySelector<HTMLSelectElement>("select")!;
     const triggerButton = wrapper.querySelector<HTMLButtonElement>(".select-trigger")!;
-    if (option.hasAttribute("data-custom-shortcut")) {
-      wrapper.classList.remove("open");
-      triggerButton.setAttribute("aria-expanded", "false");
-      triggerButton.focus();
-      recordShortcut(select.dataset.key!, triggerButton);
-      event.preventDefault();
-      return;
-    }
-    select.value = option.dataset.value!;
-    wrapper.querySelectorAll<HTMLButtonElement>(".select-option").forEach((item) => item.setAttribute("aria-selected", String(item === option)));
-    updateSelectLabel(triggerButton, option.textContent ?? "", option.getAttribute("aria-label") ?? undefined);
     wrapper.classList.remove("open");
     triggerButton.setAttribute("aria-expanded", "false");
-    select.dispatchEvent(new Event("change", { bubbles: true }));
     triggerButton.focus();
     event.preventDefault();
+    if (triggerButton.getAttribute("aria-disabled") === "true") return;
+    if (option.hasAttribute("data-custom-shortcut")) {
+      recordShortcut(select.dataset.key!, triggerButton);
+      return;
+    }
+    const nextValue = option.dataset.value!;
+    const key = select.dataset.key;
+    if (select.value === nextValue) {
+      if (key && Object.hasOwn(shortcutSettingLabels, key)) {
+        supersedeShortcutReset(key);
+        saveFailures.delete(key);
+        saveMessage = "";
+        renderStatus();
+      }
+      return;
+    }
+    if (key && Object.hasOwn(shortcutSettingLabels, key) && shortcutBinding(select.value) !== shortcutBinding(nextValue)) {
+      const usedBy = shortcutConflict(key, nextValue);
+      if (usedBy) {
+        status(t("shortcut.conflict").replace("{setting}", usedBy));
+        return;
+      }
+    }
+    select.value = nextValue;
+    wrapper.querySelectorAll<HTMLButtonElement>(".select-option").forEach((item) => item.setAttribute("aria-selected", String(item === option)));
+    updateSelectLabel(triggerButton, option.textContent ?? "", option.getAttribute("aria-label") ?? undefined);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
     return;
   }
   const searchResult = target.closest<HTMLButtonElement>(".search-result");
@@ -330,7 +357,11 @@ async function refreshMaximizeButton() {
   button.innerHTML = icon(maximized ? "close_fullscreen" : "crop_square");
 }
 
-window.addEventListener("resize", () => { void refreshMaximizeButton(); });
+window.addEventListener("resize", () => {
+  void refreshMaximizeButton();
+  const list = root.querySelector<HTMLElement>(".windows-word-list");
+  if (list) paintWindowsWordList(list);
+});
 root.addEventListener("dblclick", (event) => {
   const target = event.target as HTMLElement;
   if (settings?.platform === "macos" || !target.closest("[data-tauri-drag-region]") || target.closest(".title-actions")) return;
@@ -411,8 +442,10 @@ function syncSettingControl(key: string) {
     ?? (key === "SettingsTheme" ? root.querySelector<HTMLSelectElement>("#theme") : key === "SettingsAccent" ? root.querySelector<HTMLSelectElement>("#accent") : null);
   if (select) {
     const wrapper = select.closest<HTMLElement>(".select-control");
-    let selectedOption = wrapper?.querySelector<HTMLButtonElement>(`.select-option[data-value="${CSS.escape(value)}"]`);
-    if (!selectedOption && wrapper && ["ToggleKey", "TranslateModeKey"].includes(key)) {
+    const isShortcut = Object.hasOwn(shortcutSettingLabels, key);
+    const selectedValue = isShortcut ? matchingShortcutPreset([...select.options].map(option => option.value), value) : value;
+    let selectedOption = wrapper?.querySelector<HTMLButtonElement>(`.select-option[data-value="${CSS.escape(selectedValue)}"]`);
+    if (!selectedOption && wrapper && isShortcut) {
       select.add(new Option(value, value));
       selectedOption = document.createElement("button");
       selectedOption.type = "button";
@@ -425,7 +458,7 @@ function syncSettingControl(key: string) {
       if (custom) custom.before(selectedOption);
       else wrapper.querySelector(".select-menu")?.append(selectedOption);
     }
-    select.value = value;
+    select.value = selectedValue;
     const trigger = wrapper?.querySelector<HTMLButtonElement>(".select-trigger");
     if (trigger && selectedOption) {
       updateSelectLabel(trigger, selectedOption.textContent ?? "", selectedOption.getAttribute("aria-label") ?? undefined);
@@ -464,6 +497,10 @@ function retryableWordImportError(reason?: string) {
 
 function renderStatus() {
   refreshResetControls();
+  const savingShortcuts = String(shortcutSavePending());
+  for (const key of Object.keys(shortcutSettingLabels)) {
+    root.querySelector(`[data-setting="${key}"] .select-trigger`)?.setAttribute("aria-disabled", savingShortcuts);
+  }
   const wordEditingUnavailable = pending.has("CustomWords") || Boolean(retryWordEdit);
   root.querySelectorAll<HTMLButtonElement>("#add-word, #import-words, #undo-word-delete, [data-remove-word]")
     .forEach(button => { button.disabled = wordEditingUnavailable; });
@@ -472,6 +509,7 @@ function renderStatus() {
     cancelImport.hidden = pending.has("CustomWords") ||
       !retryableWordImportError(saveFailures.get("CustomWords")?.reason);
   }
+  updateWindowsWordAction();
   const exportButton = root.querySelector<HTMLButtonElement>("#export-words");
   if (exportButton) exportButton.disabled = Boolean(wordExportJob) || pending.has("CustomWords");
   const node = root.querySelector<HTMLElement>("#save-status");
@@ -484,8 +522,22 @@ function renderStatus() {
     ? t(saveFailures.size === 1 && saveFailures.has("CustomWords") ? "status.wordSaveFailed" : "status.saveFailed")
     : pending.size ? t("status.saving") : saveMessage;
   if (saveFailures.size) {
-    const retryableFailure = [...saveFailures.entries()].find(([key]) =>
-      key === "CustomWords" ? Boolean(retryWordEdit) && !pending.has(key) : !pending.has(key) && !writeQueues.has(key));
+    let blockedShortcut: string | undefined;
+    const retryableFailure = [...saveFailures.entries()].find(([key, { value }]) => {
+      if (key === "CustomWords") return Boolean(retryWordEdit) && !pending.has(key);
+      if (key === shortcutResetKey || Object.hasOwn(shortcutSettingLabels, key)) {
+        if (shortcutSavePending()) return false;
+        const usedBy = shortcutConflict(key, value);
+        const conflict = key === shortcutResetKey
+          ? (retryShortcutReset && shortcutResetConflict(retryShortcutReset))
+          : usedBy && t("shortcut.conflict").replace("{setting}", usedBy);
+        if (conflict) blockedShortcut ??= conflict;
+        return !conflict;
+      }
+      return !pending.has(key) && !writeQueues.has(key);
+    });
+    const shortcutMessage = saveMessage || blockedShortcut;
+    if (shortcutMessage) node.append(" ", shortcutMessage);
     const retry = document.createElement("button");
     retry.className = "status-retry";
     retry.type = "button";
@@ -498,6 +550,8 @@ function renderStatus() {
         const hadFocus = document.activeElement === retry;
         if (key === "CustomWords") {
           if (retryWordEdit && !pending.has(key)) void queueWordOperation(retryWordEdit);
+        } else if (key === shortcutResetKey) {
+          if (retryShortcutReset) void saveShortcutReset(retryShortcutReset);
         } else {
           applySettingValue(key, value);
           if (!networkAllowed && isNetworkSetting(key)) {
@@ -533,7 +587,9 @@ function resetValue(key: string) {
 
 function refreshResetControls() {
   root.querySelectorAll<HTMLButtonElement>("[data-reset-keys]").forEach(button => {
-    button.disabled = !button.dataset.resetKeys!.split(" ").some(key => resetValue(key) !== undefined);
+    const keys = button.dataset.resetKeys!.split(" ");
+    const changes = keys.filter(key => resetValue(key) !== undefined);
+    button.disabled = !changes.length || (shortcutSavePending() && changes.some(key => Object.hasOwn(shortcutSettingLabels, key)));
   });
 }
 
@@ -556,20 +612,17 @@ function addResetControl(anchor: HTMLElement, label: string, keys: string[], pag
       const value = resetValue(key);
       return value === undefined ? [] : [{key, value, previous: key === "locale" ? manualLanguage : currentConfigValue(key)}];
     });
-    const resetBindings = new Map(changes.map(({key, value}) => [key, value]));
+    const shortcuts = changes.filter(({key}) => Object.hasOwn(shortcutSettingLabels, key));
+    if (shortcuts.length && shortcutSavePending()) return;
+    const conflict = shortcutResetConflict(shortcuts);
+    if (conflict) { status(conflict); return; }
     for (const {key, value, previous} of changes) {
-      if (!Object.hasOwn(shortcutSettingLabels, key) || shortcutBinding(value) === shortcutBinding(previous ?? "")) continue;
-      const conflict = shortcutConflict(key, value, resetBindings);
-      if (conflict) {
-        status(t("shortcut.resetConflict").replace("{setting}", t(shortcutSettingLabels[key])).replace("{other}", conflict));
-        return;
-      }
-    }
-    for (const {key, value, previous} of changes) {
+      if (shortcuts.length > 1 && Object.hasOwn(shortcutSettingLabels, key)) continue;
       if (key === "locale") {
         setLanguage(value);
         continue;
       }
+      if (Object.hasOwn(shortcutSettingLabels, key)) supersedeShortcutReset(key);
       applySettingValue(key, value);
       if (isNetworkSetting(key)) {
         syncNetworkSettingHint(key);
@@ -577,7 +630,8 @@ function addResetControl(anchor: HTMLElement, label: string, keys: string[], pag
       }
       void save(key, value, previous);
     }
-    if (button.disabled && anchor.isConnected) {
+    if (shortcuts.length > 1) await saveShortcutReset(shortcuts);
+    if (button.disabled && anchor.isConnected && (document.activeElement === button || document.activeElement === document.body)) {
       anchor.querySelector<HTMLElement>("input, .select-trigger")?.focus({ preventScroll: true });
     }
   });
@@ -726,12 +780,75 @@ function shortcutBinding(value: string) {
   return [...modifiers, button.length === 1 ? shortcutKeyName(button) : button].join("+");
 }
 
+function matchingShortcutPreset(presets: string[], value: string) {
+  if (presets.includes(value)) return value;
+  const binding = shortcutBinding(value);
+  return presets.find(option => shortcutBinding(option) === binding) ?? value;
+}
+
 function shortcutConflict(key: string, value: string, overrides?: ReadonlyMap<string, string>) {
   if (!value.trim() || !Object.hasOwn(shortcutSettingLabels, key)) return undefined;
   const binding = shortcutBinding(value);
   for (const [other, label] of Object.entries(shortcutSettingLabels)) {
     if (other !== key && shortcutBinding(overrides?.get(other) ?? currentConfigValue(other) ?? "") === binding) return t(label);
   }
+}
+
+function shortcutSavePending() {
+  return pending.has(shortcutResetKey) || Object.keys(shortcutSettingLabels).some(key => pending.has(key));
+}
+
+function shortcutResetConflict(changes: SettingChange[]) {
+  const bindings = new Map(changes.map(({key, value}) => [key, value]));
+  for (const {key, value} of changes) {
+    if (shortcutBinding(value) === shortcutBinding(currentConfigValue(key) ?? "")) continue;
+    const conflict = shortcutConflict(key, value, bindings);
+    if (conflict) {
+      return t("shortcut.resetConflict").replace("{setting}", t(shortcutSettingLabels[key])).replace("{other}", conflict);
+    }
+  }
+}
+
+function supersedeShortcutReset(key: string) {
+  if (!retryShortcutReset) return;
+  const remaining = retryShortcutReset.filter(change => change.key !== key);
+  retryShortcutReset = remaining.length ? remaining : undefined;
+  if (!retryShortcutReset) saveFailures.delete(shortcutResetKey);
+}
+
+function saveShortcutReset(changes: SettingChange[]) {
+  if (shortcutSavePending()) return;
+  const conflict = shortcutResetConflict(changes);
+  if (conflict) { status(conflict); return; }
+  pending.add(shortcutResetKey);
+  saveFailures.delete(shortcutResetKey);
+  saveMessage = "";
+  renderStatus();
+  const operation = (async () => {
+    try {
+      await invoke("save_shortcut_settings", {
+        updates: Object.fromEntries(changes.map(({key, value}) => [key, value])),
+      });
+      retryShortcutReset = undefined;
+      for (const {key, value} of changes) {
+        persistedValues.set(key, value);
+        saveFailures.delete(key);
+        applySettingValue(key, value);
+      }
+      if (!saveFailures.size) saveMessage = t("status.saved");
+      return true;
+    } catch (error) {
+      retryShortcutReset = changes;
+      saveFailures.set(shortcutResetKey, { value: "", reason: String(error || "") });
+      return false;
+    } finally {
+      pending.delete(shortcutResetKey);
+      writeQueues.delete(shortcutResetKey);
+      renderStatus();
+    }
+  })();
+  writeQueues.set(shortcutResetKey, operation);
+  return operation;
 }
 
 function recordShortcut(key: string, trigger: HTMLButtonElement) {
@@ -787,13 +904,18 @@ function recordShortcut(key: string, trigger: HTMLButtonElement) {
   });
   dialog.querySelector("form")!.addEventListener("submit", event => {
     if ((event as SubmitEvent).submitter !== confirm) return;
-    if (!value) { event.preventDefault(); return; }
+    if (!value || shortcutSavePending()) { event.preventDefault(); return; }
     const conflict = shortcutConflict(key, value);
     if (conflict) { event.preventDefault(); showConflict(value, conflict); return; }
     const previous = currentConfigValue(key);
+    supersedeShortcutReset(key);
     if (previous !== value) {
       applySettingValue(key, value);
       void save(key, value, previous);
+    } else {
+      saveFailures.delete(key);
+      saveMessage = "";
+      renderStatus();
     }
   });
   dialog.addEventListener("close", () => { dialog.remove(); trigger.focus({ preventScroll: true }); }, { once: true });
@@ -1085,23 +1207,21 @@ function shortcutsPage() {
   ];
   if (settings.platform === "linux") {
     emojiKeys.unshift(["Super+period", "option.superPeriod"]);
-  } else {
-    const equivalent = emojiKeys.find(option => option[0] && shortcutBinding(option[0]) === shortcutBinding(settings.emojiKey));
-    if (equivalent) equivalent[0] = settings.emojiKey;
   }
+  const selectedEmojiKey = matchingShortcutPreset(emojiKeys.map(([key]) => key), settings.emojiKey);
   const voiceKeys: Array<[string, string]> = [
     ["Alt_R", "option.altRight"], ["Control_R", "option.controlRight"], ["Menu", "option.menuKey"], ["F8", "F8"], ["F9", "F9"], ["F10", "F10"],
   ];
   if (settings.platform === "macos") voiceKeys.splice(2, 1);
   for (const [options, value] of [[toggleKeys, settings.toggleKey], [translateKeys, settings.translateModeKey],
-    [emojiKeys, settings.emojiKey], [voiceKeys, settings.voiceKey]] as const) {
+    [emojiKeys, selectedEmojiKey], [voiceKeys, settings.voiceKey]] as const) {
     if (!options.some(([option]) => option === value)) options.push([value, `{key:${value}}`]);
   }
   return `<section class="card">
     ${selectRow("ShiftToggle", "field.shiftToggle", "help.shiftToggle", [["Both","option.bothShifts"],["Left","option.leftShift"],["Right","option.rightShift"],["Off","option.off"]], settings.shiftToggle)}
     ${shortcutRow("ToggleKey", "field.toggleKey", "help.toggleKey", toggleKeys, settings.toggleKey)}
     ${shortcutRow("TranslateModeKey", "field.translateModeKey", "help.translateModeKey", translateKeys, settings.translateModeKey)}
-    ${selectRow("EmojiKey", "field.emojiKey", "help.emojiKey", emojiKeys, settings.emojiKey)}
+    ${selectRow("EmojiKey", "field.emojiKey", "help.emojiKey", emojiKeys, selectedEmojiKey)}
     ${selectRow("VoiceKey", "field.voiceKey", "help.voiceKey", voiceKeys, settings.voiceKey)}
   </section>`;
 }
@@ -1127,7 +1247,6 @@ function translatePage() {
 }
 
 function displayedWords() {
-  if (settings.platform === "windows") return customWords;
   const query = customWords.length > 8 ? wordQuery.trim().toLowerCase() : "";
   const codeQuery = query.replaceAll(" ", "");
   const shown: CustomWord[] = [];
@@ -1145,6 +1264,115 @@ function wordListMarkup() {
   ).join("") || `<p class="empty-state">${t(customWords.length ? "status.noSearchMatches" : "status.noCustomWords")}</p>`;
 }
 
+function updateWindowsWordAction() {
+  const button = root.querySelector<HTMLButtonElement>("#delete-selected-word");
+  const description = root.querySelector<HTMLElement>("#windows-word-selection");
+  if (!button || !description) return;
+  const selection = windowsWordSelection;
+  const entry = selection && customWords[selection.index];
+  button.disabled = pending.has("CustomWords") || Boolean(retryWordEdit) || !entry;
+  description.hidden = !entry;
+  if (!selection || !entry) {
+    description.textContent = "";
+    return;
+  }
+  const fields: Record<string, string> = {
+    word: entry.word.replaceAll("\\n", "↵"),
+    code: entry.code,
+    count: selection.occurrences.toLocaleString(locale),
+  };
+  const key = selection.occurrences > 1 ? "status.selectedWordGroup" : "status.selectedWord";
+  const message = t(key).replace(/\{(word|code|count)\}/g, (_, field: string) => fields[field]!);
+  if (description.textContent !== message) description.textContent = message;
+}
+
+function paintWindowsWordList(list: HTMLElement) {
+  // Retain the Windows list's full range without creating a DOM node for each word.
+  const content = list.firstElementChild as HTMLElement;
+  content.style.height = `${customWords.length * windowsWordRowHeight}px`;
+  content.style.paddingTop = "0";
+  list.hidden = !customWords.length;
+  const first = Math.max(0, Math.floor(list.scrollTop / windowsWordRowHeight) - 2);
+  const end = Math.min(customWords.length, Math.ceil((list.scrollTop + list.clientHeight) / windowsWordRowHeight) + 2);
+  const selectedIndex = windowsWordSelection?.index ?? -1;
+  const rows = customWords.slice(first, end).map(({code, word}, offset) => {
+    const index = first + offset;
+    const shown = word.replaceAll("\\n", "↵");
+    return `<div id="custom-word-${index}" class="word-item windows-word-row" role="option" data-word-index="${index}"
+      aria-posinset="${index + 1}" aria-setsize="${customWords.length}" aria-selected="${index === selectedIndex}">
+      <span class="row-title" title="${escape(shown)}">${escape(shown)}</span>
+      <span class="row-help" title="${escape(code)}">${escape(code)}</span></div>`;
+  });
+  content.style.paddingTop = `${first * windowsWordRowHeight}px`;
+  content.innerHTML = rows.join("");
+  if (selectedIndex >= first && selectedIndex < end) {
+    list.setAttribute("aria-activedescendant", `custom-word-${selectedIndex}`);
+  } else {
+    list.removeAttribute("aria-activedescendant");
+  }
+  const empty = root.querySelector<HTMLElement>("#windows-word-empty");
+  if (empty) empty.hidden = Boolean(customWords.length);
+  updateWindowsWordAction();
+}
+
+function bindWindowsWordList(list: HTMLElement) {
+  (list.firstElementChild as HTMLElement).style.height = `${customWords.length * windowsWordRowHeight}px`;
+  list.scrollTop = windowsWordScroll;
+  paintWindowsWordList(list);
+  let renderFrame = 0;
+  list.addEventListener("scroll", () => {
+    windowsWordScroll = list.scrollTop;
+    if (renderFrame) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = 0;
+      if (list.isConnected) paintWindowsWordList(list);
+    });
+  }, { passive: true });
+  function select(index: number) {
+    const selectedIndex = Math.max(0, Math.min(index, customWords.length - 1));
+    const entry = customWords[selectedIndex];
+    if (!entry) return;
+    let occurrences = 0;
+    for (const row of customWords) {
+      if (row.word === entry.word) occurrences += 1;
+    }
+    windowsWordSelection = { index: selectedIndex, occurrences };
+    const top = selectedIndex * windowsWordRowHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + windowsWordRowHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + windowsWordRowHeight - list.clientHeight;
+    }
+    paintWindowsWordList(list);
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  list.addEventListener("click", event => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-word-index]");
+    if (!row) return;
+    list.focus({ preventScroll: true });
+    select(Number(row.dataset.wordIndex));
+  });
+  list.addEventListener("keydown", event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const page = Math.max(1, Math.floor(list.clientHeight / windowsWordRowHeight));
+    const selectedIndex = windowsWordSelection?.index ?? -1;
+    const index = Math.max(0, selectedIndex);
+    const destinations: Record<string, number> = {
+      ArrowDown: selectedIndex + 1, ArrowUp: index - 1,
+      Home: 0, End: customWords.length - 1,
+      PageDown: index + page, PageUp: index - page,
+    };
+    if (!Object.hasOwn(destinations, event.key)) return;
+    event.preventDefault();
+    select(destinations[event.key]!);
+  });
+  root.querySelector<HTMLButtonElement>("#delete-selected-word")?.addEventListener("click", () => {
+    const entry = windowsWordSelection && customWords[windowsWordSelection.index];
+    if (!entry || pending.has("CustomWords") || retryWordEdit) return;
+    list.focus({ preventScroll: true });
+    void editWords({ kind: "delete", word: entry.word });
+  });
+}
+
 function wordsPage() {
   return `<section class="card"><h2>${icon("playlist_add")}<span>${t("group.addWord")}</span></h2>
     <p class="card-intro">${t("help.customWords")}</p>
@@ -1159,7 +1387,14 @@ function wordsPage() {
     <button type="button" id="cancel-word-import" class="status-retry" hidden>${t("action.cancelImport")}</button>
     <button type="button" id="undo-word-delete" class="status-retry" ${removedWord ? "" : "hidden"}>${t("action.undoDelete")}</button>
     ${settings.platform !== "windows" ? `<label class="word-search" ${customWords.length > 8 ? "" : "hidden"}>${icon("search")}<input id="word-search" type="search" value="${escape(wordQuery)}" placeholder="${t("field.searchWords")}" aria-label="${t("field.searchWords")}"></label>` : ""}
-    <div class="word-list" id="word-list">${wordListMarkup()}</div>
+    ${settings.platform === "windows" ? `
+      <div class="word-list windows-word-list" id="word-list" role="listbox" aria-labelledby="word-count"
+        tabindex="0" ${customWords.length ? "" : "hidden"}><div></div></div>
+      <p id="windows-word-empty" class="empty-state" ${customWords.length ? "hidden" : ""}>${t("status.noCustomWords")}</p>
+      <div class="word-actions windows-word-actions"><span id="windows-word-selection" class="row-help" hidden></span>
+        <button type="button" id="delete-selected-word" aria-describedby="windows-word-selection" disabled>
+          ${icon("delete")}<span>${t("action.deleteSelectedWord")}</span></button></div>`
+      : `<div class="word-list" id="word-list">${wordListMarkup()}</div>`}
     </section>
     <section class="card dictionary-sources" data-setting="DictionarySources" tabindex="-1">
       <h2>${t("dictionary.sources")}</h2><div id="dictionary-source-content">${dictionarySourceMarkup()}</div>
@@ -1487,6 +1722,7 @@ function bind() {
   root.querySelector<HTMLButtonElement>("#open-update-installer")?.addEventListener("click", () => void openUpdateInstaller());
   root.querySelectorAll<HTMLSelectElement>("select[data-key]").forEach((element) => element.addEventListener("change", () => {
     const key = element.dataset.key!;
+    if (Object.hasOwn(shortcutSettingLabels, key)) supersedeShortcutReset(key);
     const previous = persistedValues.get(key) ?? currentConfigValue(key) ?? "";
     const property = selectProperties[key];
     if (key === "SettingsTheme") settings.settingsTheme = element.value;
@@ -1576,7 +1812,9 @@ function bind() {
     wordQuery = (event.currentTarget as HTMLInputElement).value;
     refreshWordList();
   });
-  root.querySelector<HTMLElement>("#word-list")?.addEventListener("click", (event) => {
+  const windowsWords = root.querySelector<HTMLElement>(".windows-word-list");
+  if (windowsWords) bindWindowsWordList(windowsWords);
+  root.querySelector<HTMLElement>("#word-list:not(.windows-word-list)")?.addEventListener("click", (event) => {
     const word = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-remove-word]")?.dataset.removeWord;
     if (word === undefined) return;
     void editWords({ kind: "delete", word });
@@ -1651,12 +1889,27 @@ function bind() {
     }
   });
   root.querySelector<HTMLButtonElement>("#cancel-word-import")?.addEventListener("click", () => {
-    if (pending.has("CustomWords") || !retryableWordImportError(saveFailures.get("CustomWords")?.reason)) return;
+    const reason = saveFailures.get("CustomWords")?.reason;
+    if (pending.has("CustomWords") || !retryableWordImportError(reason)) return;
+    const version = wordImportVersion;
     retryWordEdit = undefined;
     saveFailures.delete("CustomWords");
-    wordImportStatus("", wordImportVersion);
-    renderStatus();
-    root.querySelector<HTMLButtonElement>("#import-words")?.focus();
+    wordImportStatus("", version);
+    if (reason !== "custom-word-import-conflict") {
+      renderStatus();
+      root.querySelector<HTMLButtonElement>("#import-words")?.focus();
+      return;
+    }
+    void queueWordOperation(async () => {
+      try {
+        await reloadCustomWords();
+        refreshWordList();
+      } catch {
+        wordImportStatus(t("status.reloadWordsFailed"), version);
+      }
+    }).then(() => {
+      if (document.activeElement === document.body) root.querySelector<HTMLButtonElement>("#import-words")?.focus();
+    });
   });
 }
 
@@ -1670,9 +1923,12 @@ function exportWords() {
   setMessage(t("status.exporting"));
   wordExportJob = invoke<string>("export_custom_words").then(name => {
     setMessage(t("status.exportSaved").replace("{file}", name));
-  }).catch(() => {
+  }).catch(error => {
     wordExportFailureVersion += 1;
-    setMessage(t("status.exportFailed"));
+    const invalidCode = /^invalid-backup-code:(\d+)$/.exec(String(error));
+    setMessage(invalidCode
+      ? t("status.exportInvalidCode").replace("{line}", invalidCode[1]!)
+      : t("status.exportFailed"));
   }).finally(() => {
     wordExportJob = undefined;
     renderStatus();
@@ -1694,9 +1950,10 @@ function importWords(file: File) {
         return;
       }
       const contents = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-      customWords = await invoke<CustomWord[]>("import_custom_words", {
+      const snapshot = await invoke<CustomWordsSnapshot>("import_custom_words", {
         contents: contents.replace(/^\uFEFF/, ""),
       });
+      replaceCustomWords(snapshot);
       saveMessage = t("status.saved");
       refreshWordList();
     } catch (error) {
@@ -1713,8 +1970,6 @@ function importWords(file: File) {
         wordImportStatus(t("status.importFrequencyTooLong").replace("{line}", message.slice("frequency-too-long:".length)), version);
       } else if (message.startsWith("invalid-backup-code:")) {
         wordImportStatus(t("status.importInvalidBackupCode").replace("{line}", message.slice("invalid-backup-code:".length)), version);
-      } else if (message.includes("word-limit") || message.includes("too large")) {
-        wordImportStatus(t("status.importWordLimit"), version);
       } else if (message.includes("empty-import")) {
         wordImportStatus(t("status.importEmpty"), version);
       } else {
@@ -1746,7 +2001,11 @@ function refreshWordList() {
   if (!list) return;
   const count = root.querySelector<HTMLElement>("#word-count");
   if (count) count.textContent = `${t("group.customWords")} (${customWords.length})`;
-  list.innerHTML = wordListMarkup();
+  if (settings.platform === "windows") {
+    paintWindowsWordList(list);
+  } else {
+    list.innerHTML = wordListMarkup();
+  }
   const search = root.querySelector<HTMLElement>(".word-search");
   if (search) search.hidden = customWords.length <= 8;
   const undo = root.querySelector<HTMLButtonElement>("#undo-word-delete");
@@ -1767,12 +2026,34 @@ function queueWordOperation(run: () => Promise<void>) {
   return operation;
 }
 
+function replaceCustomWords(snapshot: CustomWordsSnapshot) {
+  customWords = snapshot.rows;
+  customWordsRevision = snapshot.revision;
+  windowsWordSelection = undefined;
+}
+
+async function reloadCustomWords() {
+  replaceCustomWords(await invoke<CustomWordsSnapshot>("load_custom_words"));
+}
+
 function editWords(edit: CustomWordEdit, onSaved?: () => void) {
   const run = async () => {
     if (retryWordEdit && retryWordEdit !== run) return;
     try {
       const result = await invoke<CustomWordEditResult>("edit_custom_words", { edit });
-      customWords = customWords.filter(entry => entry.word !== edit.word).concat(result.rows);
+      wordEditStatus("");
+      const requiresReload = !result.sourceRevision || result.sourceRevision !== customWordsRevision;
+      replaceCustomWords({
+        rows: customWords.filter(entry => entry.word !== edit.word).concat(result.rows),
+        revision: requiresReload ? null : result.revision,
+      });
+      if (requiresReload) {
+        try {
+          await reloadCustomWords();
+        } catch {
+          wordEditStatus("status.wordReloadAfterEditFailed");
+        }
+      }
       if (edit.kind === "delete" && result.removed.length && settings.platform !== "windows") removedWord = { word: edit.word, lines: result.removed };
       else if (removedWord?.word === edit.word) removedWord = undefined;
       retryWordEdit = undefined;
@@ -1786,6 +2067,7 @@ function editWords(edit: CustomWordEdit, onSaved?: () => void) {
         root.querySelector<HTMLInputElement>("#new-code")?.focus();
         return;
       }
+      if (error === "custom-word-edit-conflict") wordEditStatus("status.wordEditConflict");
       retryWordEdit = run;
       saveFailures.set("CustomWords", { value: "", reason: String(error || "") });
       saveMessage = "";
@@ -1798,7 +2080,7 @@ async function start() {
   try {
     const [settingsResult, wordsResult, statsResult, policyResult, defaultsResult] = await Promise.allSettled([
       invoke<Settings>("load_settings"),
-      invoke<CustomWord[]>("load_custom_words"),
+      reloadCustomWords(),
       invoke<StatsReport>("load_stats"),
       invoke<{ networkAllowed: boolean }>("network_policy"),
       invoke<Settings>("default_settings"),
@@ -1808,7 +2090,7 @@ async function start() {
     if (settingsResult.status === "fulfilled") settings = settingsResult.value;
     else if (defaults) settings = structuredClone(defaults);
     else throw settingsResult.reason;
-    if (wordsResult.status === "fulfilled") customWords = wordsResult.value;
+    if (wordsResult.status === "rejected") wordEditMessage = "status.wordLoadFailed";
     if (statsResult.status === "fulfilled") statsReport = statsResult.value;
     rememberLoadedValues();
     const storedPage = localStorage.getItem("wowtype.settings.page") ?? "";

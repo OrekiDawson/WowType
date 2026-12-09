@@ -10,6 +10,7 @@ use std::{
     sync::Mutex,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tauri::Manager;
 
 mod updates;
@@ -420,32 +421,68 @@ fn deserialize_extra_columns<'de, D: serde::Deserializer<'de>>(deserializer: D) 
     })
 }
 
+#[derive(Debug, Serialize)]
+struct CustomWordsSnapshot {
+    #[serde(serialize_with = "serialize_visible_custom_words")]
+    rows: Vec<CustomWord>,
+    revision: Option<String>,
+}
+
+fn serialize_visible_custom_words<S: serde::Serializer>(rows: &[CustomWord], serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct VisibleWord<'a> {
+        code: &'a str,
+        word: &'a str,
+    }
+    serializer.collect_seq(rows.iter().map(|row| VisibleWord { code: &row.code, word: &row.word }))
+}
+
+// Track the bytes seen by the editor, even when an external tool preserves file times.
+fn custom_words_revision(mut reader: impl Read) -> io::Result<String> {
+    let mut digest = Sha256::new();
+    io::copy(&mut reader, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 #[tauri::command]
-async fn load_custom_words() -> Result<Vec<CustomWord>, String> {
-    tauri::async_runtime::spawn_blocking(|| read_custom_words(&custom_words_path()?))
+async fn load_custom_words() -> Result<CustomWordsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(|| read_custom_words_snapshot(&custom_words_path()?))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn read_custom_words(path: &Path) -> Result<Vec<CustomWord>, String> {
+fn read_custom_words_snapshot(path: &Path) -> Result<CustomWordsSnapshot, String> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(CustomWordsSnapshot { rows: Vec::new(), revision: Some("missing".into()) });
+        }
         Err(error) => return Err(error.to_string()),
     };
     read_custom_words_from(BufReader::new(file)).map_err(|error| error.to_string())
 }
 
-fn read_custom_words_from(reader: impl BufRead) -> io::Result<Vec<CustomWord>> {
-    let mut words = Vec::new();
-    for (index, line) in reader.lines().enumerate() {
-        let line = line?;
-        let content = if index == 0 { line.strip_prefix('\u{feff}').unwrap_or(&line) } else { &line };
+#[cfg(test)]
+fn read_custom_words(path: &Path) -> Result<Vec<CustomWord>, String> {
+    read_custom_words_snapshot(path).map(|snapshot| snapshot.rows)
+}
+
+fn read_custom_words_from(mut reader: impl BufRead) -> io::Result<CustomWordsSnapshot> {
+    let mut rows = Vec::new();
+    let mut digest = Sha256::new();
+    let mut line = String::new();
+    let mut first = true;
+    while reader.read_line(&mut line)? != 0 {
+        digest.update(line.as_bytes());
+        let content = custom_word_content(&line);
+        let content = if first { content.strip_prefix('\u{feff}').unwrap_or(content) } else { content };
         if let Some(word) = parse_custom_word_line(content) {
-            words.push(word);
+            rows.push(word);
         }
+        first = false;
+        line.clear();
     }
-    Ok(words)
+    Ok(CustomWordsSnapshot { rows, revision: Some(format!("{:x}", digest.finalize())) })
 }
 
 fn dictionary_candidates() -> Vec<PathBuf> {
@@ -627,8 +664,15 @@ fn parse_custom_words(raw: &str) -> Vec<CustomWord> {
     raw.strip_prefix('\u{feff}').unwrap_or(raw).lines().filter_map(parse_custom_word_line).collect()
 }
 
-const MAX_CUSTOM_WORDS: usize = 100_000;
 const CUSTOM_WORD_BACKUP_HEADER: &str = "# WowType custom words: code<TAB>word[<TAB>frequency]";
+
+fn check_backup_word_code(code: &str, line: usize) -> Result<(), String> {
+    // The backup reader trims codes before writing. A code cannot become a comment.
+    if code.starts_with('#') {
+        return Err(format!("invalid-backup-code:{line}"));
+    }
+    Ok(())
+}
 
 fn parse_custom_word_import(raw: &str) -> Result<Vec<CustomWord>, String> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
@@ -642,9 +686,8 @@ fn parse_custom_word_import(raw: &str) -> Result<Vec<CustomWord>, String> {
         let code = code.trim();
         let word = word.trim();
         if code.is_empty() || word.is_empty() { continue; }
-        // Trimming a legacy code must not turn a replacement into a comment on disk.
-        if exported_backup && code.starts_with('#') {
-            return Err(format!("invalid-backup-code:{}", index + 1));
+        if exported_backup {
+            check_backup_word_code(code, index + 1)?;
         }
         let frequency = fields.next().map(str::to_owned);
         if !exported_backup && frequency.as_ref().is_some_and(|value| value.len() > 128) {
@@ -660,7 +703,6 @@ fn parse_custom_word_import(raw: &str) -> Result<Vec<CustomWord>, String> {
             positions.insert(entry.word.clone(), incoming.len());
             incoming.push(entry);
         }
-        if incoming.len() > MAX_CUSTOM_WORDS { return Err("word-limit".into()); }
     }
     if incoming.is_empty() { return Err("empty-import".into()); }
     if !exported_backup {
@@ -694,7 +736,9 @@ fn export_custom_words_at(path: &Path, directory: &Path) -> io::Result<String> {
             for (index, line) in BufReader::new(source).lines().enumerate() {
                 let line = line?;
                 let content = if index == 0 { line.strip_prefix('\u{feff}').unwrap_or(&line) } else { &line };
-                if custom_word_fields(content).is_some() {
+                if let Some((code, _, _)) = custom_word_fields(content) {
+                    check_backup_word_code(code, index + 1)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                     // Keep the complete TSV row, including legacy codes and extra columns.
                     if content.ends_with('\r') {
                         writeln!(output, "{content}\r")?;
@@ -724,7 +768,6 @@ fn merge_prepared_custom_word_import(
 ) -> Result<(Vec<CustomWord>, String), String> {
     let imported_words = incoming.iter().map(|entry| entry.word.as_str()).collect::<BTreeSet<_>>();
     existing.retain(|entry| !imported_words.contains(entry.word.as_str()));
-    if existing.len() + incoming.len() > MAX_CUSTOM_WORDS { return Err("word-limit".into()); }
     existing.extend(incoming);
     // Preserve legacy rows already on disk or in a backup.
     let serialized = serialize_custom_words(&existing, existing.len())?;
@@ -737,12 +780,12 @@ fn merge_custom_word_import(existing: Vec<CustomWord>, raw: &str) -> Result<(Vec
 }
 
 #[tauri::command]
-async fn import_custom_words(contents: String) -> Result<Vec<CustomWord>, String> {
+async fn import_custom_words(contents: String) -> Result<CustomWordsSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = custom_words_path().map_err(|_| "custom-word-import-read")?;
-        let words = import_custom_words_at(&path, &contents)?;
+        let snapshot = import_custom_words_at(&path, &contents)?;
         reload_input_method_config();
-        Ok(words)
+        Ok(snapshot)
     }).await.map_err(|_| "custom-word-import-write")?
 }
 
@@ -755,9 +798,13 @@ enum CustomWordEdit {
 }
 
 #[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CustomWordEditResult {
+    #[serde(serialize_with = "serialize_visible_custom_words")]
     rows: Vec<CustomWord>,
     removed: Vec<String>,
+    source_revision: Option<String>,
+    revision: Option<String>,
 }
 
 #[tauri::command]
@@ -820,7 +867,6 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     let mut result = CustomWordEditResult::default();
     let mut matched = false;
-    let mut retained = 0;
     let mut newline = "\n";
     let mut needs_separator = false;
     {
@@ -828,10 +874,12 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
         match fs::File::open(path) {
             Ok(file) => {
                 let mut source = BufReader::new(file);
+                let mut digest = Sha256::new();
                 let mut line = String::new();
                 let mut first = true;
                 let mut comment = false;
                 while source.read_line(&mut line).map_err(|error| error.to_string())? != 0 {
+                    digest.update(line.as_bytes());
                     if first && line.ends_with("\r\n") {
                         newline = "\r\n";
                     }
@@ -853,7 +901,6 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
                             result.removed.push(original.to_owned());
                         }
                     } else {
-                        retained += usize::from(fields.is_some());
                         output.write_all(line.as_bytes()).map_err(|error| error.to_string())?;
                         needs_separator = !line.ends_with('\n');
                         if restore && is_target {
@@ -864,8 +911,12 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
                     first = false;
                     line.clear();
                 }
+                result.source_revision = Some(format!("{:x}", digest.finalize()));
+                result.revision = result.source_revision.clone();
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                result.source_revision = Some("missing".into());
+                result.revision = result.source_revision.clone();
                 if delete { return Ok(result); }
                 if let Some(header) = serialized.lines().next() {
                     writeln!(output, "{header}").map_err(|error| error.to_string())?;
@@ -878,9 +929,6 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
             return Ok(result);
         }
         if !rows.is_empty() {
-            if retained + rows.len() > MAX_CUSTOM_WORDS {
-                return Err("The custom word list is too large".into());
-            }
             if needs_separator {
                 output.write_all(newline.as_bytes()).map_err(|error| error.to_string())?;
             }
@@ -895,6 +943,16 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
         output.flush().map_err(|error| error.to_string())?;
     }
     staged.as_file().sync_all().map_err(|error| error.to_string())?;
+    staged.rewind().map_err(|error| error.to_string())?;
+    result.revision = Some(custom_words_revision(staged.as_file()).map_err(|error| error.to_string())?);
+    let current = match fs::File::open(path) {
+        Ok(file) => custom_words_revision(file).map_err(|error| error.to_string())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing".into(),
+        Err(error) => return Err(error.to_string()),
+    };
+    if result.source_revision.as_deref() != Some(current.as_str()) {
+        return Err("custom-word-edit-conflict".into());
+    }
     staged.persist(path).map_err(|error| error.error.to_string())?;
     Ok(result)
 }
@@ -924,7 +982,6 @@ fn validated_custom_word_code(item: &CustomWord) -> Result<String, String> {
 }
 
 fn serialize_custom_words(words: &[CustomWord], validate_from: usize) -> Result<String, String> {
-    if words.len() > MAX_CUSTOM_WORDS { return Err("The custom word list is too large".into()); }
     let mut output = String::from("# WowType custom words: code<TAB>word. Use \\\\n to add a line break in a word.\n");
     for (index, item) in words.iter().enumerate() {
         if index >= validate_from {
@@ -1093,7 +1150,7 @@ fn preserve_custom_word_lines(existing: Option<&str>, words: &[CustomWord], vali
     String::from_utf8(output).unwrap()
 }
 
-fn import_custom_words_at(path: &Path, raw: &str) -> Result<Vec<CustomWord>, String> {
+fn import_custom_words_at(path: &Path, raw: &str) -> Result<CustomWordsSnapshot, String> {
     let incoming = parse_custom_word_import(raw)?;
     let _guard = CUSTOM_WORDS_WRITE_LOCK.lock().map_err(|_| "custom-word-import-write")?;
     let parent = path.parent().ok_or("custom-word-import-read")?;
@@ -1108,7 +1165,7 @@ fn import_custom_words_at(path: &Path, raw: &str) -> Result<Vec<CustomWord>, Str
         let mut snapshot = tempfile::tempfile_in(parent).map_err(|_| "custom-word-import-write")?;
         io::copy(&mut existing, &mut snapshot).map_err(|_| "custom-word-import-write")?;
         snapshot.rewind().map_err(|_| "custom-word-import-read")?;
-        let words = read_custom_words_from(BufReader::new(&mut snapshot)).map_err(|_| "custom-word-import-read")?;
+        let words = read_custom_words_from(BufReader::new(&mut snapshot)).map_err(|_| "custom-word-import-read")?.rows;
         snapshot.rewind().map_err(|_| "custom-word-import-read")?;
         (words, Some(snapshot))
     } else {
@@ -1125,11 +1182,13 @@ fn import_custom_words_at(path: &Path, raw: &str) -> Result<Vec<CustomWord>, Str
         staged.write_all(serialized.as_bytes()).map_err(|_| "custom-word-import-write")?;
     }
     staged.as_file().sync_all().map_err(|_| "custom-word-import-write")?;
+    staged.rewind().map_err(|_| "custom-word-import-write")?;
+    let revision = custom_words_revision(staged.as_file()).map_err(|_| "custom-word-import-write")?;
     if !custom_word_snapshot_matches(path, snapshot.as_mut()).map_err(|_| "custom-word-import-read")? {
         return Err("custom-word-import-conflict".into());
     }
     staged.persist(path).map_err(|_| "custom-word-import-write")?;
-    Ok(words)
+    Ok(CustomWordsSnapshot { rows: words, revision: Some(revision) })
 }
 
 fn custom_word_snapshot_matches(path: &Path, snapshot: Option<&mut fs::File>) -> io::Result<bool> {
@@ -1214,10 +1273,14 @@ mod tests {
         let legacy_rows = " NI42 \t 你 \t40\tA\t\r\nNi  HaO\t你\t30\tB\r\n";
         let original = format!("\u{feff}{unchanged}{legacy_rows}# no trailing newline");
         fs::write(&path, &original).unwrap();
+        let seen = read_custom_words_snapshot(&path).unwrap();
         let added = edit_custom_words_at(&path, CustomWordEdit::Add {
             word: " 好 ".into(), code: " HAO ".into(),
         }).unwrap();
         assert_eq!(added.rows[0].code, "hao");
+        assert!(seen.revision.is_some());
+        assert_eq!(added.source_revision, seen.revision);
+        assert_ne!(added.revision, seen.revision);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("{original}\r\nhao\t好\r\n"));
 
         let deleted = edit_custom_words_at(&path, CustomWordEdit::Delete { word: "你".into() }).unwrap();
@@ -1237,6 +1300,29 @@ mod tests {
         }).unwrap();
         assert_eq!(ignored.rows, restored.rows);
         assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn word_edit_reports_that_the_visible_dictionary_was_outdated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.tsv");
+        fs::write(&path, "ni\tfirst\nwai\tprevious\n").unwrap();
+        let timestamp = fs::metadata(&path).unwrap().modified().unwrap();
+        let previous = read_custom_words_snapshot(&path).unwrap();
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all(b"ni\tfirst\nwai\texternal\n").unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(timestamp)).unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), timestamp);
+
+        let edit = edit_custom_words_at(&path, CustomWordEdit::Add {
+            code: "xin".into(), word: "local".into(),
+        }).unwrap();
+        assert_ne!(edit.source_revision, previous.revision);
+        let latest = read_custom_words_snapshot(&path).unwrap();
+        assert_eq!(edit.revision, latest.revision);
+        assert_eq!(latest.rows.iter().map(|row| row.word.as_str()).collect::<Vec<_>>(),
+                   ["first", "external", "local"]);
     }
 
     #[test]
@@ -1420,8 +1506,12 @@ mod tests {
         let path = dir.path().join("custom.tsv");
         let original = "\u{feff}# Legacy note\n abc1 \t旧词\t3\tlegacy\t\nold\t世界\n";
         fs::write(&path, original).unwrap();
-        let words = import_custom_words_at(&path, "shi jie\t世界\n").unwrap();
-        assert_eq!(words, read_custom_words(&path).unwrap());
+        let imported = import_custom_words_at(&path, "shi jie\t世界\n").unwrap();
+        let loaded = read_custom_words_snapshot(&path).unwrap();
+        assert_eq!(imported.rows, loaded.rows);
+        assert_eq!(imported.revision, loaded.revision);
+        assert_eq!(serde_json::to_value(&imported).unwrap()["rows"][0],
+                   serde_json::json!({ "code": "abc1", "word": "旧词" }));
         let saved = "\u{feff}# Legacy note\n abc1 \t旧词\t3\tlegacy\t\nshi jie\t世界\n";
         assert_eq!(fs::read_to_string(&path).unwrap(), saved);
         assert!(import_custom_words_at(&path, "abc1\t新词\n").is_err());
@@ -1481,6 +1571,20 @@ mod tests {
     }
 
     #[test]
+    fn custom_word_export_reports_an_unrestorable_legacy_row_before_publishing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.tsv");
+        let downloads = dir.path().join("Downloads");
+        let original = "# Notes\nni\tvalid\n  #legacy\tinvalid\n";
+        fs::write(&path, original).unwrap();
+        let error = export_custom_words_at(&path, &downloads).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "invalid-backup-code:3");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(&downloads).unwrap().count(), 0);
+    }
+
+    #[test]
     fn custom_word_import_detects_an_external_save_after_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom.tsv");
@@ -1506,6 +1610,29 @@ mod tests {
         let (restored, saved) = merge_custom_word_import(Vec::new(), &backup).unwrap();
         assert_eq!(restored, words);
         assert_eq!(saved, backup);
+    }
+
+    #[test]
+    fn custom_word_backup_and_edit_support_more_than_one_hundred_thousand_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("original.tsv");
+        let mut words = BufWriter::new(fs::File::create(&source).unwrap());
+        for index in 0..100_001 {
+            writeln!(words, "code\t词{index}\t1\t备注").unwrap();
+        }
+        words.flush().unwrap();
+        drop(words);
+
+        let backup = export_custom_words_at(&source, dir.path()).unwrap();
+        let restored = dir.path().join("restored.tsv");
+        let imported = import_custom_words_at(&restored, &fs::read_to_string(dir.path().join(backup)).unwrap()).unwrap();
+        assert_eq!(imported.rows, read_custom_words(&source).unwrap());
+
+        edit_custom_words_at(&restored, CustomWordEdit::Add { code: "xin".into(), word: "新词".into() }).unwrap();
+        let edited = read_custom_words(&restored).unwrap();
+        assert_eq!(edited.len(), 100_002);
+        assert_eq!(&edited[..100_001], &imported.rows);
+        assert_eq!(edited.last().unwrap().word, "新词");
     }
 
     #[test]
@@ -1612,6 +1739,24 @@ mod tests {
         assert_eq!(loaded.toggle_key, "Control+Shift+space");
         assert_eq!(loaded.translate_mode_key, "Control+Shift+Y");
         assert!(save_setting_with_policy("ToggleKey".into(), "bad\nvalue".into(), policy).is_err());
+        let config = dir.path().join("wowtype.conf");
+        let before_reset = fs::read(&config).unwrap();
+        let invalid_reset = BTreeMap::from([
+            ("ToggleKey".into(), String::new()),
+            ("TranslateModeKey".into(), "bad\nvalue".into()),
+        ]);
+        assert!(save_shortcut_settings(invalid_reset).is_err());
+        assert_eq!(fs::read(&config).unwrap(), before_reset);
+        let reset = BTreeMap::from([
+            ("ToggleKey".into(), String::new()),
+            ("TranslateModeKey".into(), "Control+Shift+space".into()),
+        ]);
+        save_shortcut_settings(reset).unwrap();
+        let loaded = load_settings().unwrap();
+        assert!(loaded.toggle_key.is_empty());
+        assert_eq!(loaded.translate_mode_key, "Control+Shift+space");
+        assert!(loaded.check_update);
+
         save_setting_with_policy("Toolbar".into(), "False".into(), policy).unwrap();
         save_setting_with_policy(
             "ClipboardHistory".into(), "True".into(),
@@ -1802,7 +1947,6 @@ fn save_setting_with_policy(
         &value,
         policy,
     )?;
-    let _guard = CONFIG_WRITE_LOCK.lock().map_err(|_| "Configuration writer is unavailable")?;
     let mut allowed = BTreeMap::new();
     allowed.insert("CandidateLayout", BTreeSet::from(["Horizontal", "Vertical"]));
     allowed.insert("ArrowKeys", BTreeSet::from(["Candidates", "Caret"]));
@@ -1817,10 +1961,8 @@ fn save_setting_with_policy(
     allowed.insert("PunctuationStyle", BTreeSet::from(["Fullwidth", "Halfwidth"]));
     allowed.insert("TranslateTarget", BTreeSet::from(["en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "th", "id", "ar"]));
     let mut update = BTreeMap::new();
-    if matches!(key.as_str(), "EmojiKey" | "VoiceKey" | "ToggleKey" | "TranslateModeKey") {
-        if value.len() > 64 || !value.chars().all(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c)) {
-            return Err("Invalid shortcut value".into());
-        }
+    if is_shortcut_setting(&key) {
+        validate_shortcut_value(&value)?;
         update.insert(key, value);
     } else if let Some(choices) = allowed.get(key.as_str()) {
         if !choices.contains(value.as_str()) {
@@ -1860,7 +2002,37 @@ fn save_setting_with_policy(
     } else {
         return Err("Setting is not editable here".into());
     }
-    write_updates(&config_path()?, &update)?;
+    persist_settings(&update)
+}
+
+fn is_shortcut_setting(key: &str) -> bool {
+    matches!(key, "EmojiKey" | "VoiceKey" | "ToggleKey" | "TranslateModeKey")
+}
+
+fn validate_shortcut_value(value: &str) -> Result<(), String> {
+    if value.len() > 64 || !value.chars().all(|c| c.is_ascii_alphanumeric() || "_+.-".contains(c)) {
+        return Err("Invalid shortcut value".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn save_shortcut_settings(updates: BTreeMap<String, String>) -> Result<(), String> {
+    for (key, value) in &updates {
+        if !is_shortcut_setting(key) {
+            return Err("Setting is not a shortcut".into());
+        }
+        validate_shortcut_value(value)?;
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+    persist_settings(&updates)
+}
+
+fn persist_settings(updates: &BTreeMap<String, String>) -> Result<(), String> {
+    let _guard = CONFIG_WRITE_LOCK.lock().map_err(|_| "Configuration writer is unavailable")?;
+    write_updates(&config_path()?, updates)?;
     reload_input_method_config();
     Ok(())
 }
@@ -1964,6 +2136,7 @@ fn main() {
             save_setting,
             status_bar_position_saved,
             reset_status_bar_position,
+            save_shortcut_settings,
             load_custom_words,
             dictionary_sources,
             open_dictionary_homepage,
