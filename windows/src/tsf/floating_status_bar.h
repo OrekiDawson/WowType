@@ -28,15 +28,17 @@ public:
     void update(HWND target, const std::vector<Action> &actions, bool compact, bool hideFullscreen, bool dark,
                 COLORREF accent);
     void hide();
-    void resetPosition();
+    static bool hasSavedPosition();
+    static void resetPosition();
 
     std::function<void(UINT)> invoke;
     std::function<void(POINT)> openMenu;
 
 private:
     bool create(HWND target);
-    void layout();
+    void layout(UINT dpi);
     void place();
+    void readSavedPosition();
     void refreshVisibility();
     void drawButton(const DRAWITEMSTRUCT &item);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
@@ -45,6 +47,7 @@ private:
 
     HWND hwnd_ = nullptr;
     HWND target_ = nullptr;
+    HMONITOR targetMonitor_ = nullptr;
     HWND tooltip_ = nullptr;
     HFONT font_ = nullptr;
     HFONT symbolFont_ = nullptr;

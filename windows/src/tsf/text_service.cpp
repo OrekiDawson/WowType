@@ -1445,7 +1445,8 @@ std::vector<TextService::MenuItem> TextService::menuItems() {
         };
         items.push_back({kMenuCompactStatusBar, checked("StatusBarCompact"), L"紧凑模式"});
         items.push_back({kMenuHideStatusBarFullscreen, checked("StatusBarHideFullscreen"), L"全屏时隐藏状态栏"});
-        items.push_back({kMenuResetStatusBarPosition, 0, L"恢复状态栏默认位置"});
+        items.push_back({kMenuResetStatusBarPosition,
+            FloatingStatusBar::hasSavedPosition() ? 0u : static_cast<DWORD>(TF_LBMENUF_GRAYED), L"恢复状态栏默认位置"});
     }
     return items;
 }
@@ -1483,9 +1484,7 @@ void TextService::menuCommand(UINT id) {
         break;
     }
     case kMenuResetStatusBarPosition:
-        if (statusBar_) {
-            statusBar_->resetPosition();
-        }
+        FloatingStatusBar::resetPosition();
         break;
     case kStatusInputMode:
         toggleModeFromButton();
