@@ -814,6 +814,11 @@ fn run_job(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let request = curl_config(&config, &source, &key);
+    // Preparing the request can read a slow credential file. Recheck after
+    // that work, while still on the worker and before launching curl.
+    if !wowtype_platform_policy::NetworkPolicy::current().allows_network() {
+        return fail(TRANSLATE_OFFLINE.into());
+    }
     let (stdin, stdout, stderr) = {
         let mut inner = shared.lock().unwrap();
         if inner.job.id != id {
