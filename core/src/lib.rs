@@ -353,22 +353,23 @@ impl Engine {
     ) {
         let word = &self.lexicon_form(word);
         let heat = self.record_selection_at(word, at_ms);
+        // 旧前端可能传双拼键串，会话候选的读音已经是全拼。
+        let decoded;
+        let pinyin = match pinyin.filter(|p| !p.trim().is_empty()) {
+            Some(p) if legacy_shuangpin && self.config.shuangpin && !p.trim().contains(' ') => {
+                decoded = crate::shuangpin::to_full_pinyin(self.config.shuangpin_scheme, p.trim());
+                Some(decoded.as_str())
+            }
+            pinyin => pinyin,
+        };
         if let Some(reading) = pinyin.and_then(|p| learn::single_reading(word, p)) {
             self.record_reading(word, reading, at_ms);
         }
         if !self.config.auto_learn || word.is_empty() {
             return;
         }
-        let Some(pinyin) = pinyin.filter(|p| !p.trim().is_empty()) else {
+        let Some(pinyin) = pinyin else {
             return;
-        };
-        // 旧前端可能传双拼键串（如 vsgo）。会话传的候选读音已是全拼，xian 不能再解成 xi an。
-        let decoded;
-        let pinyin = if legacy_shuangpin && self.config.shuangpin && !pinyin.trim().contains(' ') {
-            decoded = crate::shuangpin::to_full_pinyin(self.config.shuangpin_scheme, pinyin.trim());
-            decoded.as_str()
-        } else {
-            pinyin
         };
         let threshold = f64::from(self.config.auto_learn_threshold.max(1));
         if reached(heat, threshold) {
@@ -3137,7 +3138,7 @@ fn settle_corrections(candidates: &mut Vec<Candidate>, total: usize) {
     let mut changed = yield_to_typed(
         candidates,
         |c| c.consumed >= total && is_typed_reading(c),
-        |c| c.consumed >= total && correction(c),
+        |c| c.consumed >= total && correction(c) && !picked(c),
     );
 
     // 2. 名额：第一名不是纠错的时，排在正常候选前面的纠错候选最多 TYPO_QUOTA 个
@@ -6284,6 +6285,19 @@ mod tests {
     }
 
     #[test]
+    fn 旧前端双拼选字按解码读音记录热度() {
+        let mut e = engine("hao\t好\t9000\nxian\t先\t8000\n");
+        e.set_shuangpin(true);
+        e.set_shuangpin_scheme(crate::shuangpin::Scheme::Xiaohe);
+        e.record_selection_with_pinyin_at("好", Some("hc"), 10);
+        e.record_selection_with_pinyin_at("好", Some("hc"), 11);
+        assert!(e.history_heat("好|hao", 20) > 1.0);
+        e.record_candidate_selection("先", "xian");
+        assert!(e.history_heat("先|xian", now_ms()) > 0.0);
+        assert_eq!(e.history_heat("先|xi an", now_ms()), 0.0);
+    }
+
+    #[test]
     fn single_letters_and_dead_syllables_still_give_candidates() {
         // 以前这几种输入一个候选都没有：
         // - 单独的 r 被当成儿化标记，整个输入报错
@@ -6639,6 +6653,14 @@ mod tests {
         settle_corrections(&mut list, 9);
         let texts: Vec<&str> = list.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["谁嗨哟", "谁还要", "谁"]);
+
+        let mut list = vec![
+            ranked("谁还要", "shei hai yao", 1.0, 9),
+            ranked("谁嗨哟", "shei hai yo", 0.0, 9),
+        ];
+        list[0].features.history_use_count = 1.0;
+        settle_corrections(&mut list, 9);
+        assert_eq!(list.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["谁还要", "谁嗨哟"]);
 
         // 用户选过的纠错词不挪、不占名额
         let mut list = vec![
