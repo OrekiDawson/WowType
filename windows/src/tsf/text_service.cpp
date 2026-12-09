@@ -10,10 +10,12 @@
 #include <new>
 
 #include "../common/keys.h"
+#include "../common/look.h"
 #include "../common/utf.h"
 #include "display_attribute.h"
 #include "edit_session.h"
 #include "engine_host.h"
+#include "floating_status_bar.h"
 #include "globals.h"
 #include "langbar.h"
 
@@ -53,6 +55,17 @@ enum MenuId : UINT {
     kMenuTranslate,
     kMenuConfig,
     kMenuDataDir,
+    kMenuToggleStatusBar = 12,
+    kMenuResetStatusBarPosition = 13,
+    kMenuCompactStatusBar = 14,
+    kMenuHideStatusBarFullscreen = 15,
+    kStatusInputMode = 101,
+    kStatusOutputScript,
+    kStatusPunctuation,
+    kStatusVoice,
+    kStatusEmoji,
+    kStatusClipboard,
+    kStatusTranslate,
 };
 
 uint32_t currentModifiers() {
@@ -315,6 +328,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     }
     // 记下现在的窗口：切到 WowType 的这一下按上面的 InitialMode，之后换了窗口、应用再按 WindowMode（#254）
     lastWindow_ = topLevelWindow(focus.Get());
+    updateFloatingStatusBar();
     // 剪贴板历史（设置里打开时）：切到输入法时看一眼（和另两端一样）
     host.sampleClipboard();
     // 每天最多查一次有没有新版本（后台，有新版时任务栏菜单里多一项），和 macOS 一样
@@ -325,6 +339,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
 STDMETHODIMP TextService::Deactivate() {
     auto &host = EngineHost::instance();
     std::lock_guard<std::recursive_mutex> lock(host.mutex());
+    statusBar_.reset();
+    foregroundInput_ = true;
     host.voice().cancel(this);
     endComposition();
     if (window_) {
@@ -386,6 +402,7 @@ void TextService::sync() {
     if (configGeneration_ != host.configGeneration()) {
         configGeneration_ = host.configGeneration();
         composer_->apply(host.config());
+        updateFloatingStatusBar();
     }
 }
 
@@ -652,17 +669,6 @@ std::optional<bool> TextService::voiceKey(ITfContext *context, WPARAM wParam, LP
     if (!key || !key->matches(static_cast<uint32_t>(wParam), right)) {
         return std::nullopt;
     }
-    voice.onStartPolling = [this] {
-        if (window_) {
-            window_->setTimer(kVoiceTimer, VoiceInput::kPollMs);
-        }
-    };
-    voice.copyToClipboard = [this](const std::string &text) {
-        // 密码框里说的话不进剪贴板
-        if (!around_.password) {
-            copyToClipboard(text);
-        }
-    };
     if (down && key->modifier) {
         // 和别的修饰键一样：按住 Shift 时按了它，这次 Shift 不算单按（等双击的那一下单按先切，#253）
         const Composer::Mode modeBefore = composer_->mode();
@@ -672,6 +678,21 @@ std::optional<bool> TextService::voiceKey(ITfContext *context, WPARAM wParam, LP
         }
     }
     const bool repeat = (lParam & (1 << 30)) != 0;
+    return pressVoice(context, down, repeat);
+}
+
+bool TextService::pressVoice(ITfContext *context, bool down, bool repeat) {
+    auto &voice = EngineHost::instance().voice();
+    voice.onStartPolling = [this] {
+        if (window_) {
+            window_->setTimer(kVoiceTimer, VoiceInput::kPollMs);
+        }
+    };
+    voice.copyToClipboard = [this](const std::string &text) {
+        if (!around_.password) {
+            copyToClipboard(text);
+        }
+    };
     const bool eaten = voice.press(down, down && repeat, composer_->isComposing(), this);
     flush(context);
     return eaten;
@@ -1133,6 +1154,14 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr *focus, ITfDocumentMgr *) {
     if (focus) {
         noteWindow(topLevelWindow(focus), false);
     }
+    updateFloatingStatusBar();
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
+    std::lock_guard<std::recursive_mutex> lock(EngineHost::instance().mutex());
+    foregroundInput_ = foreground != FALSE;
+    updateFloatingStatusBar();
     return S_OK;
 }
 
@@ -1166,10 +1195,14 @@ STDMETHODIMP TextService::OnSetThreadFocus() {
     if (window_ && page_ && composer_ && composer_->hasPendingText()) {
         window_->show(*page_, anchor_, EngineHost::instance().config().candidateFontSize());
     }
+    updateFloatingStatusBar();
     return S_OK;
 }
 
 STDMETHODIMP TextService::OnKillThreadFocus() {
+    if (statusBar_) {
+        statusBar_->hide();
+    }
     if (window_) {
         window_->hide();
     }
@@ -1206,7 +1239,81 @@ void TextService::modeChanged() {
     if (langBar_) {
         langBar_->update();
     }
+    updateFloatingStatusBar();
     showModeHint();
+}
+
+void TextService::updateFloatingStatusBar() {
+    const auto &config = EngineHost::instance().config();
+    if (!foregroundInput_ || !lastWindow_ || lastWindow_ != GetForegroundWindow() ||
+        !focusContext_ || !composer_ || !config.flag("FloatingStatusBar") ||
+        keyboardDisabled(focusContext_.Get())) {
+        if (statusBar_) {
+            statusBar_->hide();
+        }
+        return;
+    }
+    const bool dark = look::dark(config.value("SettingsTheme"), CandidateWindow::systemDarkMode());
+    const uint32_t accent = look::textColor(look::accent(config.value("SettingsAccent")), dark);
+    if (!statusBar_) {
+        statusBar_ = std::make_unique<FloatingStatusBar>();
+        statusBar_->invoke = [this](UINT id) { menuCommand(id); };
+        statusBar_->openMenu = [this](POINT position) { showStatusBarMenu(position); };
+    }
+    std::vector<FloatingStatusBar::Action> actions{
+        {FloatingStatusBar::brandButton, L"菜单", L"WowType 菜单"},
+        {kStatusInputMode, modeLabel(), L"切换中英文 · " + modeLabel()},
+        {kStatusOutputScript, config.flag("Traditional") ? L"繁" : L"简",
+         config.flag("Traditional") ? L"切换至简体中文" : L"切换至繁体中文"},
+        {kStatusPunctuation, config.halfwidthPunct() ? L"半角" : L"全角",
+         config.halfwidthPunct() ? L"切换至全角标点" : L"切换至半角标点"},
+    };
+    // Google 官方 Material Symbols Rounded，本地子集（见 windows/res）。
+    if (config.flag("StatusBarVoice") && EngineHost::instance().voice().available()) {
+        actions.push_back({kStatusVoice, L"语音", L"语音输入", L'\ue31d'});
+    }
+    if (config.flag("StatusBarEmoji")) {
+        actions.push_back({kStatusEmoji, L"表情", L"打开表情面板", L'\uea22'});
+    }
+    if (config.flag("StatusBarClipboard") && config.flag("ClipboardHistory")) {
+        actions.push_back({kStatusClipboard, L"剪贴板", L"打开剪贴板历史", L'\ue14f'});
+    }
+    if (config.flag("StatusBarTranslate") && composer_->translateAvailable()) {
+        actions.push_back({kStatusTranslate, L"互译", L"切换互译模式", L'\ue8e2'});
+    }
+    actions.push_back({kMenuSettings, L"设置", L"打开设置中心", L'\ue8b8'});
+    statusBar_->update(lastWindow_, actions, config.flag("StatusBarCompact"), config.flag("StatusBarHideFullscreen"),
+                       dark, RGB((accent >> 16) & 0xff, (accent >> 8) & 0xff, accent & 0xff));
+}
+
+void TextService::showStatusBarMenu(POINT position) {
+    if (lastWindow_ != GetForegroundWindow()) {
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        return;
+    }
+    for (const auto &item : menuItems()) {
+        UINT flags = MF_STRING;
+        if (item.flags & TF_LBMENUF_SEPARATOR) {
+            flags = MF_SEPARATOR;
+        } else {
+            if (item.flags & TF_LBMENUF_GRAYED) {
+                flags |= MF_GRAYED;
+            }
+            if (item.flags & (TF_LBMENUF_RADIOCHECKED | TF_LBMENUF_CHECKED)) {
+                flags |= MF_CHECKED;
+            }
+        }
+        AppendMenuW(menu, flags, item.id, item.text.c_str());
+    }
+    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+                                        position.x, position.y, 0, lastWindow_, nullptr);
+    DestroyMenu(menu);
+    if (command) {
+        menuCommand(command);
+    }
 }
 
 void TextService::showModeHint() {
@@ -1297,11 +1404,14 @@ void TextService::toggleModeFromButton() {
     if (langBar_) {
         langBar_->update();
     }
+    updateFloatingStatusBar();
     flush(currentContext());
 }
 
 std::vector<TextService::MenuItem> TextService::menuItems() {
-    std::lock_guard<std::recursive_mutex> lock(EngineHost::instance().mutex());
+    auto &host = EngineHost::instance();
+    std::lock_guard<std::recursive_mutex> lock(host.mutex());
+    host.checkForChanges();
     const Composer::Mode mode = composer_ ? composer_->mode() : Composer::Mode::Chinese;
     const bool translate = composer_ && composer_->translateAvailable();
     const auto update = EngineHost::instance().availableUpdate();
@@ -1323,6 +1433,18 @@ std::vector<TextService::MenuItem> TextService::menuItems() {
         {kMenuDataDir, 0, L"打开数据目录"},
     };
     items.insert(items.end(), rest.begin(), rest.end());
+    items.push_back({0, TF_LBMENUF_SEPARATOR, L""});
+    const auto &config = host.config();
+    const bool statusBar = config.flag("FloatingStatusBar");
+    items.push_back({kMenuToggleStatusBar, 0, statusBar ? L"隐藏输入法状态栏" : L"显示输入法状态栏"});
+    if (statusBar) {
+        const auto checked = [&](const char *key) -> DWORD {
+            return config.flag(key) ? TF_LBMENUF_CHECKED : 0;
+        };
+        items.push_back({kMenuCompactStatusBar, checked("StatusBarCompact"), L"紧凑模式"});
+        items.push_back({kMenuHideStatusBarFullscreen, checked("StatusBarHideFullscreen"), L"全屏时隐藏状态栏"});
+        items.push_back({kMenuResetStatusBarPosition, 0, L"恢复状态栏默认位置"});
+    }
     return items;
 }
 
@@ -1346,6 +1468,70 @@ void TextService::menuCommand(UINT id) {
     auto &host = EngineHost::instance();
     std::lock_guard<std::recursive_mutex> lock(host.mutex());
     switch (id) {
+    case kMenuToggleStatusBar:
+    case kMenuCompactStatusBar:
+    case kMenuHideStatusBarFullscreen: {
+        sync();
+        const char *key = id == kMenuToggleStatusBar ? "FloatingStatusBar"
+            : id == kMenuCompactStatusBar ? "StatusBarCompact" : "StatusBarHideFullscreen";
+        if (host.saveSetting(key, host.config().flag(key) ? "False" : "True")) {
+            sync();
+            updateFloatingStatusBar();
+        }
+        break;
+    }
+    case kMenuResetStatusBarPosition:
+        if (statusBar_) {
+            statusBar_->resetPosition();
+        }
+        break;
+    case kStatusInputMode:
+        toggleModeFromButton();
+        break;
+    case kStatusOutputScript:
+    case kStatusPunctuation:
+        if (composer_ && !composer_->hasPendingText() && lastWindow_ == GetForegroundWindow()) {
+            sync();
+            const auto &config = host.config();
+            const bool saved = id == kStatusOutputScript
+                ? host.saveSetting("Traditional", config.flag("Traditional") ? "False" : "True")
+                : host.saveSetting("PunctuationStyle", config.halfwidthPunct() ? "Fullwidth" : "Halfwidth");
+            if (saved) {
+                sync();
+                updateFloatingStatusBar();
+            }
+        }
+        break;
+    case kStatusVoice:
+    case kStatusEmoji:
+    case kStatusClipboard:
+        if (composer_ && currentContext() && lastWindow_ == GetForegroundWindow()) {
+            sync();
+            readSurroundings(currentContext());
+            if (!around_.password && !keyboardDisabled(currentContext())) {
+                if (id == kStatusVoice && host.voice().available()) {
+                    ITfContext *context = currentContext();
+                    if (pressVoice(context, true, false)) {
+                        pressVoice(context, false, false);
+                    }
+                } else if (id == kStatusEmoji) {
+                    composer_->toggleEmojiPanel();
+                } else if (id == kStatusClipboard && host.config().flag("ClipboardHistory")) {
+                    composer_->openTool(Composer::Panel::Clipboard);
+                }
+                flush(currentContext());
+            }
+        }
+        break;
+    case kStatusTranslate:
+        if (composer_ && currentContext() && lastWindow_ == GetForegroundWindow()) {
+            sync();
+            readSurroundings(currentContext());
+            if (!around_.password && composer_->translateAvailable()) {
+                menuCommand(composer_->mode() == Composer::Mode::Translate ? kMenuChinese : kMenuTranslate);
+            }
+        }
+        break;
     case kMenuChinese:
     case kMenuEnglish:
     case kMenuTranslate:
@@ -1358,6 +1544,7 @@ void TextService::menuCommand(UINT id) {
             if (langBar_) {
                 langBar_->update();
             }
+            updateFloatingStatusBar();
             flush(currentContext());
         }
         break;

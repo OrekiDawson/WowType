@@ -80,6 +80,7 @@ target_include_directories(wowtype_common PUBLIC ${REPO}/core/include src/common
 
 add_library(wowtype SHARED
   src/tsf/candidate_window.cpp
+  src/tsf/floating_status_bar.cpp
   src/tsf/display_attribute.cpp
   src/tsf/dllmain.cpp
   src/tsf/engine_host.cpp
@@ -91,7 +92,7 @@ add_library(wowtype SHARED
   src/tsf/wowtype.def
   src/tsf/wowtype.rc)
 target_link_libraries(wowtype PRIVATE wowtype_common "${WOWTYPE_CORE_LIB}" ${CORE_SYSTEM_LIBS}
-  d2d1 dwrite dwmapi ole32 oleaut32 uuid user32 gdi32 shell32 advapi32 winhttp bcrypt)
+  d2d1 dwrite dwmapi ole32 oleaut32 uuid user32 gdi32 shell32 advapi32 winhttp bcrypt comctl32)
 target_compile_definitions(wowtype PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:WOWTYPE_VERSION=\"${WOWTYPE_VERSION}\">")
 target_compile_definitions(wowtype PRIVATE
   "$<$<COMPILE_LANGUAGE:RC>:WOWTYPE_VERSION_NUM=${WOWTYPE_VERSION_NUM}>"
