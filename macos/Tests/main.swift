@@ -2973,6 +2973,12 @@ func checkDevLog() {
     let exported = (try? DevLog.export(from: path, to: out)) ?? -1
     var info = stat()
     check(exported == 3 && stat(out, &info) == 0 && info.st_mode & 0o777 == 0o600, "导出三条，只有自己能读", "\(exported)")
+    let emptyPath = dir + "/empty-devlog.jsonl"
+    let emptyActiveRejected = (try? DevLog.export(from: emptyPath, to: emptyPath)) == nil
+    let emptyRotatedRejected = (try? DevLog.export(from: emptyPath, to: emptyPath + ".1")) == nil
+    check(emptyActiveRejected && emptyRotatedRejected
+          && access(emptyPath, F_OK) != 0 && access(emptyPath + ".1", F_OK) != 0,
+          "无日志时仍拒绝占用活动和轮转日志路径")
 
     // 关掉以后不再记；清空删掉两份
     DevLog.apply(enabled: false, path: path)

@@ -59,6 +59,13 @@ public enum DevLog {
     /// 把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。
     @discardableResult
     public static func export(from path: String, to dest: String) throws -> Int {
+        let destinationPath = URL(fileURLWithPath: dest).standardizedFileURL.resolvingSymlinksInPath().path
+        let protectedPaths = [path, path + ".1"].map {
+            URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path
+        }
+        guard !protectedPaths.contains(destinationPath) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
+        }
         var all = Data()
         for file in files(path) {
             all.append(try Data(contentsOf: URL(fileURLWithPath: file)))
