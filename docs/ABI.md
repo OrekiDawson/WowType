@@ -34,6 +34,7 @@
 | 1.17 | 0.7.6 | 互译只翻一句（#191）：`WowtypeSessionConfig` 末尾加 `translate_one_shot`（默认 0，`translate_mode` 时才起作用）。开着时单按 Shift 只在中 ↔ 英之间切；开着 `shift_double_tap` 时 0.35 秒以内单按两下不再两下都不算，而是进「译」（打到一半的拼音带进去，进不了「译」时照旧两下都不算）。怎么进的「译」（双击、`KEY_ACTION_TOGGLE_TRANSLATE`、`_set_mode`）都只翻一句：译文上屏（回车、空格；按过回车、译好了才上屏的在 `_tick` 的 frame 里）、Esc（攒着原文时清空，什么都没打时也算）、Shift+回车、单按 Shift、在「译」里再双击 / 按互译键都回到进来前的模式，这些 frame 带 `mode_changed`，外壳要跟上（`_key` 的 frame 也看）。Shift 的按下不再清掉会话记着的 `hints`（外壳报 Shift 时不带提示，密码框里双击进不了「译」） |
 | 1.18 | 0.7.7 | 鼠标忘词（#229）：加 `wowtype_session_can_forget`（全部候选里第 index 个是不是学过的词，不改会话，外壳据此决定右键菜单给不给「忘掉这个词」）、`wowtype_session_forget`（忘掉第 index 个，和光标在它上面按 Ctrl+Delete 一样：候选原地重算，页码和光标不动，真忘掉了 `frame->forgot` = 1）。序号和 `_choose` 一样是整个列表的；`WowtypeFrame` 末尾加 `cand_start`（显示的第一个候选在整个列表里的序号，显示的第 i 个是 `cand_start + i`） |
 | 1.19 | 0.7.13 | 跨设备复制粘贴（[SYNC.md](SYNC.md)）：加 `wowtype_sync_new` / `_free` / `_configure`（`WowtypeSyncConfig`，带 `size`）/ `_observe`（本机剪贴板现在是什么）/ `_touch` / `_poll`（取别的设备复制的，同时记进剪贴板历史）/ `_from` / `_status`（一行 JSON）；配对给设置界面用：`wowtype_sync_pair_host` / `_pair_join`（`WowtypeSyncPairConfig`）/ `_pairing_state` / `_pairing_text` / `_pairing_free`、`wowtype_sync_unpair`、`wowtype_sync_paired`、`wowtype_sync_ping`（这一个要连网、会等）。线程都是核心自己的，别的函数都不阻塞。核心不带 `sync` 特性编译时 `_new` 返回 NULL、其余什么也不做 |
+| 1.20 | 0.7.14 | 开发者模式的打字记录（[DEVLOG.md](DEVLOG.md)）：加 `wowtype_devlog_configure`（记录文件的路径、开不开；整个进程一份）/ `_enabled` / `_set_app`（现在在哪个应用里打字）/ `_clear`（设置界面清空）。打开以后会话的每次调用（`wowtype_session_key` / `_select` / `_choose` / `_reset`……）自己把记录写进文件，外壳不用再做别的；关着时（默认）和以前一样，什么都不记 |
 
 ## 所有权和生命周期
 
@@ -91,7 +92,7 @@
 | PgUp / PgDn、`page_keys` 里的键 | 翻页；`- =`、`[ ]`、`, .`、`Tab` 翻不动时吃掉（不当标点上屏），只有一页时不管 |
 | `action` | 外壳认出来的全局翻页 / 移光标键，有候选时照做，翻不动也吃掉 |
 | 展开面板 | 6×6 一屏；方向键移光标，第一行再按上收起，PgUp / PgDn、`- =` 一次一屏，数字选光标那一行的第几个，空格选光标处，Esc 收起；别的键先收起再照常处理。收起后停在光标那一页 |
-| 标点、符号（1.10） | 打字途中：先上屏候选（光标在句首词上时接着选，直到整句上屏），再上屏它（全角样式下有中文标点的换成中文标点，数字写法里的符号保持英文）；没在打字：有中文标点的换成中文标点上屏，半角样式、数字写法里的符号、没有中文写法的（`/ + @`）交给应用。顿号、问号这类没有半角形态的数字后面照常换成中文标点（`1\` → `1、`）。引号左右交替的状态每个会话一份 |
+| 标点、符号（1.10） | 打字途中：先上屏候选（光标在句首词上时接着选，直到整句上屏），再上屏它（全角样式下有中文标点的换成中文标点，数字写法里的符号保持英文）；没在打字：有中文标点的换成中文标点上屏，半角样式、数字写法里的符号、没有中文写法的（`/ + @`）交给应用。顿号、问号这类没有半角形态的数字后面照常换成中文标点（`1\` → `1、`）。数字后面保持半角的标点，紧接着按退格删掉、再按同一个键时出中文标点（`1,` 退格 `,` → `1，`，#336；只认紧接着的那一下，应用报 `prev_char` 时核对删掉的确实是它）。引号左右交替的状态每个会话一份 |
 | 数字（没在打字，1.10） | 汉字后面要补空格（`auto_space`）时连空格一起上屏，否则交给应用 |
 | Shift（1.10） | 单按切换中 → 英 →（`translate_mode` 时）译 → 中，设了 `translate_key` 时只在中 ↔ 英之间切（在「译」里回中文）：按下时带 Ctrl / Alt / Super、开着面板不算；自动重复不重新计时；松开时按键码认；中间按了别的键（外壳自己处理掉的用 `KEY_ACTION_OBSERVE` 报）不算；按住超过 `shift_tap_ms` 不算。切英文时打到一半的原样上屏，离开「译」时原文原样上屏。开着 `shift_double_tap`（1.14）时单按先等 0.35 秒（`SHIFT_DOUBLE_TAP_MS`）：这么久以内又按下 Shift 并单按，两下都不算（JetBrains 的双击 Shift）；按了别的键、到了时间（`_tick`）、第二下按晚了或没算成单按时第一下照切。开着 `translate_one_shot`（1.17）时单按只在中 ↔ 英之间切（在「译」里回到进来前的模式），双击进出「译」、只翻一句 |
 | 设置里的快捷键（1.10） | 外壳认出 ToggleKey、TranslateModeKey 后带上 `KEY_ACTION_TOGGLE_MODE` / `_TOGGLE_TRANSLATE` 交给 `_key`（开着面板时别带）。切换键：中 ↔ 英，在「译」里回中文；互译键：进「译」（打到一半的拼音带进去；开着 `translate_one_shot` 时只翻一句，1.17），在「译」里回到进来前的模式（翻译不能用了也回得去）；没有「译」或带 `KEY_HINT_NO_TRANSLATE` 时 `handled` 为 0，键交给应用 |

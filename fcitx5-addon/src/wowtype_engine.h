@@ -314,6 +314,9 @@ FCITX_CONFIGURATION(
     // 打字统计默认关；开了也只在本机记每天的计数（字数、按键次数），不记打的内容，见 docs/CONFIG.md
     fcitx::Option<bool> typingStats{this, "TypingStats",
                                     "打字统计（只在本机记每天的字数和按键次数，不记打的内容）", false};
+    // 开发者模式默认关；开了以后核心把打的字、当时的候选、选了第几个明文记在本机，调排序用，见 docs/DEVLOG.md
+    fcitx::Option<bool> developerMode{this, "DeveloperMode",
+                                      "开发者模式（把打的字、候选和选了第几个明文记在本机，调试用）", false};
     // 互译：API Key 不放这里（这个文件谁都能读），在 ~/.config/wowtype/translate.key（0600）
     fcitx::Option<bool> translate{this, "Translate", "互译（打中文出外文，单按 Shift 或互译键切到「译」）",
                                   false};
@@ -541,6 +544,8 @@ private:
     /// 现在的模式：「中文」「英文」「互译」；提示框和托盘上的一个字「中」「英」「译」。
     const char *modeTitle() const;
     const char *modeLabel() const;
+    /// 提示 CapsLock 状态：开着显示 EN，关着显示当前模式；同时更新状态栏。
+    void showCapsLockInformation(fcitx::InputContext *ic);
     /// 现在是互译模式，而且这个输入框能用（密码框里不翻译、不往外发）。
     bool translating(fcitx::InputContext *ic) const;
     /// 这个输入框能翻译：不是密码框。
@@ -739,6 +744,8 @@ private:
     bool asciiMode_ = false;
     /// 互译模式（和英文模式一样全局生效）。
     bool translateMode_ = false;
+    /// 大写锁定开着：字母直接给应用，提示显示 EN（#271）。按 CapsLock 翻转，别的键按原始状态校正。
+    bool capsLockOn_ = false;
     /// 进「译」之前的模式（WOWTYPE_MODE_*）：别的输入框里进的「译」，在这个输入框里按互译键也回到那儿。
     int translateFrom_ = WOWTYPE_MODE_CHINESE;
     bool traditional_ = false;
@@ -754,6 +761,8 @@ private:
     /// 打字统计（按天聚合，见 core/src/stats.rs）；数据目录找不到时为空。TypingStats 关着时记录器什么都不做。
     WowtypeStats *stats_ = nullptr;
     bool typingStats_ = false;
+    /// 开发者模式（DeveloperMode，默认关）：开着时核心把每次选词、上屏记进 devlog.jsonl（core/src/devlog.rs）。
+    bool developerMode_ = false;
 
     WowtypeVoice *voice_ = nullptr;
     /// 语音结果同时复制到剪贴板（默认关）。

@@ -1,5 +1,5 @@
 // Windows 外壳的按键测试：用假的输入框把按键喂给 Composer，看上屏、编辑区、候选框。
-// 不依赖 windows.h，Linux 和 Windows 都跑（windows/test.sh、CI 的 Windows 任务）。
+// 共享按键用例在 Linux 和 Windows 都跑；导出权限只在 Windows 验证。
 //
 //   wowtype-windows-harness [lexicon.tsv]
 //
@@ -17,6 +17,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include "../src/settings/devlog_export.h"
+#include <aclapi.h>
+#endif
 
 #include "composer.h"
 #include "config.h"
@@ -242,6 +247,10 @@ int main(int argc, char **argv) {
         check(translateVirtualKey(vk::returnKey, 0, 0, true)->keysym == keysym::keypadEnter, "小键盘回车");
         check(translateVirtualKey(vk::back, 8, 0, false)->keysym == keysym::backspace, "退格");
         check(translateVirtualKey(vk::numpad0 + 3, U'3', mod::numlock, false)->keysym == '3', "小键盘 3");
+        // 小键盘的点和运算符报成小键盘的键，会话给半角（#364）
+        const auto kpDot = translateVirtualKey(vk::decimal, U'.', mod::numlock, false);
+        check(kpDot && kpDot->keysym == keysym::keypadDecimal && kpDot->typedAscii() == '.', "小键盘的点");
+        check(translateVirtualKey(vk::add, U'+', mod::numlock, false)->keysym == keysym::keypadAdd, "小键盘的加号");
         check(translateVirtualKey(vk::next, 0, 0, true)->keysym == keysym::pageDown, "Page Down");
         check(!translateVirtualKey(0x70 /* F1 */, 0, 0, false), "F1 翻不出来");
         check(!translateVirtualKey('E', U'é', 0, false), "非 ASCII 的字符翻不出来");
@@ -1027,8 +1036,8 @@ int main(int argc, char **argv) {
         c->shiftChanged(true, false, 3000, false);
         check(!c->shiftChanged(false, false, 3800, false) && !settleShift(*c, 4300), "按太久不算单按");
         c->shiftChanged(true, false, 5000, true);
-        c->shiftChanged(false, false, 5100, true);
-        check(settleShift(*c, 5500) && c->mode() == Composer::Mode::Chinese, "右 Shift 单按切回中文");
+        check(c->shiftChanged(false, false, 5100, true) && c->mode() == Composer::Mode::Chinese,
+              "右 Shift 单按马上切回中文（没在打字，#310）");
         Config left;
         left.setValue("ShiftToggle", "Left");
         c->apply(left);
@@ -1060,14 +1069,14 @@ int main(int argc, char **argv) {
         c->shiftChanged(false, false, 6080, false);
         c->otherModifierChanged();
         check(c->mode() == Composer::Mode::Chinese, "等双击时按了别的修饰键：先切回中文");
-        // 过了间隔才按第二下（定时器晚了）：第一下在按下时切，第二下自己再等
+        // 没在打字：单按松开马上切（#310）；过了间隔才按的第二下不算双击，松开再切回来
         c->shiftChanged(true, false, 7000, false);
-        c->shiftChanged(false, false, 7080, false);
+        check(c->shiftChanged(false, false, 7080, false) && c->mode() == Composer::Mode::English,
+              "没在打字：单按松开马上切英文");
         c->shiftChanged(true, false, 7600, false);
-        check(c->mode() == Composer::Mode::English, "过了间隔才按第二下：第一下照切");
-        c->shiftChanged(false, false, 7680, false);
-        check(c->mode() == Composer::Mode::English && settleShift(*c, 8100) && c->mode() == Composer::Mode::Chinese,
-              "第二下到时间也切");
+        check(c->mode() == Composer::Mode::English, "过了间隔才按第二下：第一下不撤");
+        check(c->shiftChanged(false, false, 7680, false) && c->mode() == Composer::Mode::Chinese,
+              "第二下松开也马上切");
     }
     {
         // #191：互译只翻一句（TranslateOneShot）。翻译器填了地址和模型就算能翻（这里连不上，不等译文：
@@ -1091,8 +1100,7 @@ int main(int argc, char **argv) {
             return c->shiftChanged(false, false, at + 330, false);
         };
         c->shiftChanged(true, false, 1000, false);
-        c->shiftChanged(false, false, 1080, false);
-        check(settleShift(*c, 1500) && c->mode() == M::English, "#191：单按 Shift 先到英文");
+        check(c->shiftChanged(false, false, 1080, false) && c->mode() == M::English, "#191：单按 Shift 先到英文");
         check(doubleTap(2000) && c->mode() == M::Translate, "#191：英文里双击进「译」（这一下切了模式）");
         check(!settleShift(*c, 3000) && c->mode() == M::Translate, "#191：过了间隔也不再切");
         type(*c, "nihao ");
@@ -1101,8 +1109,7 @@ int main(int argc, char **argv) {
                   c->translateSource().empty(),
               "#191：Esc 放弃，回到英文", client->committed);
         c->shiftChanged(true, false, 4000, false);
-        c->shiftChanged(false, false, 4080, false);
-        check(settleShift(*c, 4500) && c->mode() == M::Chinese, "#191：单按回中文（不经过「译」）");
+        check(c->shiftChanged(false, false, 4080, false) && c->mode() == M::Chinese, "#191：单按回中文（不经过「译」）");
         // 打到一半双击：拼音带进「译」接着打；Shift+回车上屏原文，回到中文，照「译」记统计
         type(*c, "ni");
         check(doubleTap(5000) && c->mode() == M::Translate && c->isComposing() && client->committed.empty(),
@@ -1118,7 +1125,8 @@ int main(int argc, char **argv) {
         // 关着：双击两下都不算，单按照旧 中 → 英 → 译
         config.setValue("TranslateOneShot", "False");
         c->apply(config);
-        check(!doubleTap(9000) && !settleShift(*c, 10000) && c->mode() == M::Chinese, "#191：关着时双击 Shift 不切");
+        doubleTap(9000);
+        check(!settleShift(*c, 10000) && c->mode() == M::Chinese, "#191：关着时双击 Shift 两下抵掉，还是中文");
         tapShift(*c);
         tapShift(*c);
         check(c->mode() == M::Translate, "#191：关着时单按照旧切到「译」");
@@ -1323,6 +1331,73 @@ int main(int argc, char **argv) {
         }
         check(client->committed == "略号", "没清空接着选号", client->committed);
         check(pairs().find("p\t略\t号\t") != std::string::npos, "没清空时照常学搭配（略 → 号）");
+    }
+
+    // ---------------------------------------------------------------- 开发者模式的打字记录（docs/DEVLOG.md）
+    {
+        check(!Config().flag("DeveloperMode") && Config::parse("DeveloperMode=True\n").flag("DeveloperMode"),
+              "DeveloperMode 默认关、读得出来");
+        const std::string devlog = (dir / "devlog.jsonl").string();
+        auto lines = [&devlog]() {
+            std::vector<std::string> out;
+            std::ifstream in(devlog);
+            for (std::string line; std::getline(in, line);) {
+                out.push_back(line);
+            }
+            return out;
+        };
+        auto has = [](const std::string &line, const std::string &part) { return line.find(part) != std::string::npos; };
+        auto [c, client] = fresh();
+        type(*c, "nihao ");
+        check(lines().empty() && wowtype_devlog_enabled() == 0, "开发者模式关着时什么都不记");
+        // 外壳读到 DeveloperMode=True 时就是这样打开的（engine_host.cpp 的 loadConfig）
+        check(wowtype_devlog_configure(devlog.c_str(), 1) == 0 && wowtype_devlog_enabled() == 1, "打开开发者模式");
+        wowtype_devlog_set_app("notepad.exe");
+        type(*c, "nihao ");
+        auto got = lines();
+        check(got.size() == 1 && has(got[0], "\"e\":\"commit\"") && has(got[0], "\"input\":\"nihao\"") &&
+                  has(got[0], "\"pick\":1") && has(got[0], "\"via\":\"space\"") && has(got[0], "\"cands\":[") &&
+                  has(got[0], "\"app\":\"notepad.exe\""),
+              "开发者模式：上屏记一行（输入、选了第几个、怎么选的、候选、应用）", got.empty() ? "没有记录" : got[0]);
+        check(wowtype_devlog_configure(nullptr, 0) == 0 && wowtype_devlog_enabled() == 0, "关上开发者模式");
+        type(*c, "nihao ");
+        check(lines().size() == 1, "开发者模式关掉以后不再记");
+#ifdef _WIN32
+        const auto source = (dir / "devlog.jsonl").wstring();
+        const auto output = dir / L"打字记录导出.jsonl";
+        const auto reserved = dir / "DEVLOG.JSONL.1";
+        check(exportDevlogFiles(source, reserved.wstring()).status == DevlogExportStatus::SourceDestination
+                  && !std::filesystem::exists(reserved), "导出不能占用尚不存在的轮转槽位");
+        std::ofstream(output) << "previous";
+        const auto exported = exportDevlogFiles(source, output.wstring());
+        check(exported.status == DevlogExportStatus::Success && exported.lines == 1, "导出一条打字记录");
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        PACL acl = nullptr;
+        PSID owner = nullptr;
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        void *ace = nullptr;
+        const DWORD aclStatus = GetNamedSecurityInfoW(output.c_str(), SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor);
+        check(aclStatus == ERROR_SUCCESS && acl && acl->AceCount == 1 && owner
+                  && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED)
+                  && GetAce(acl, 0, &ace) && static_cast<ACE_HEADER *>(ace)->AceType == ACCESS_ALLOWED_ACE_TYPE
+                  && EqualSid(owner, &static_cast<ACCESS_ALLOWED_ACE *>(ace)->SidStart),
+              "导出替换成功后仅允许文件所有者访问");
+        LocalFree(descriptor);
+        DevlogHandle locked(CreateFileW(source.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr));
+        check(locked.get() != INVALID_HANDLE_VALUE
+                  && exportDevlogFiles(source, output.wstring()).status == DevlogExportStatus::Error,
+              "源记录无法读取时导出失败");
+        locked.close();
+        std::ifstream saved(output);
+        std::string savedLine;
+        std::getline(saved, savedLine);
+        check(got.size() == 1 && savedLine == got[0], "读源失败时原导出保持不变");
+#endif
+        check(wowtype_devlog_clear(devlog.c_str()) == 0 && lines().empty(), "清空打字记录");
+        wowtype_devlog_set_app(nullptr);
     }
 
     wowtype_engine_free(engine);

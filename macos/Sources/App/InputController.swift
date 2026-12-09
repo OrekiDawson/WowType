@@ -162,7 +162,7 @@ class WowTypeInputController: IMKInputController {
                 // 交给应用的键也记下来（读不到光标前的字时，20:22 的冒号要知道前面是数字）；
                 // 功能键、快捷键之后就不知道光标前是什么了
                 let shortcut = !key.modifiers.isDisjoint(with: [.control, .option, .command])
-                lastInserted = shortcut ? 0 : key.ascii.map { UInt32($0) } ?? 0
+                lastInserted = shortcut ? 0 : key.typedAscii.map { UInt32($0) } ?? 0
             }
             return handled
         default:
@@ -260,6 +260,8 @@ class WowTypeInputController: IMKInputController {
             }
         }
         AppState.shared.activeController = self
+        // 开发者模式的记录里带上是在哪个应用里打的（关着时只是记个名字，什么都不写）
+        DevLog.setApp(textInput?.bundleIdentifier() ?? "")
         // 剪贴板历史（设置里打开时）：切换输入框时看一眼（和 Linux 一样，另外打开工具栏的剪贴板页时也看）
         AppState.shared.sampleClipboard()
         AppState.shared.touchClipboardSync()
@@ -289,6 +291,16 @@ class WowTypeInputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
+        finalizeStrandedComposition()
+        // 是不是切走了输入法：过一会儿看系统现在用的输入源（InitialMode）
+        AppState.shared.noteDeactivated()
+        super.deactivateServer(sender)
+    }
+
+    /// 程序化切走输入法的兜底（macOS 26+ 不调 deactivateServer，见 AppState.watchInputSourceChanges）。
+    /// 做 deactivateServer 的收尾，但是不碰 super：系统的 IMK 会话在它看来还活跃着，再切回来时还会正常停用。
+    /// 已经正常停用了（换应用、正常切输入法）时组字是空的、候选框已经收了，调进来是空转。
+    func finalizeStrandedComposition() {
         VoiceInput.shared.cancel(for: self)
         composer.commitComposition()
         stopTranslatePolling()
@@ -296,9 +308,6 @@ class WowTypeInputController: IMKInputController {
         AppState.shared.save()
         AppState.shared.flushStats()
         modifierHeld.removeAll()
-        // 是不是切走了输入法：过一会儿看系统现在用的输入源（InitialMode）
-        AppState.shared.noteDeactivated()
-        super.deactivateServer(sender)
     }
 
     /// 系统要求结束组字（换输入框、点了别处、切走输入法）：打的字母原样上屏，见 Composer.commitComposition。
