@@ -64,6 +64,8 @@ let customWords: CustomWord[] = [];
 let dictionarySources: DictionarySource[] | undefined;
 let wordEditMessage = "";
 let wordImportMessage = "";
+let wordExportMessage = "";
+let wordExportFailureVersion = 0;
 let wordImportVersion = 0;
 let wordImportFailureVersion = 0;
 let installedVersion: string | undefined;
@@ -77,7 +79,7 @@ let newWordDraft = "";
 let newCodeDraft = "";
 let removedWord: { word: string; lines: string[] } | undefined;
 let wordWriteQueue: Promise<void> = Promise.resolve();
-let wordExporting = false;
+let wordExportJob: Promise<void> | undefined;
 let wordImportsInFlight = 0;
 let wordOperationVersion = 0;
 let saveMessage = "";
@@ -432,7 +434,10 @@ function syncSettingControl(key: string) {
   if (stepper) {
     const number = Number(value);
     const input = stepper.querySelector<HTMLInputElement>("[data-number]");
-    if (input) input.value = String(number / numberPresentation(key).scale);
+    if (input) {
+      input.value = String(number / numberPresentation(key).scale);
+      if (input.getAttribute("role") === "spinbutton") input.setAttribute("aria-valuenow", input.value);
+    }
     const { min, max } = numberBounds(key);
     stepper.querySelector<HTMLButtonElement>('[data-step^="-"]')!.disabled = number <= min;
     stepper.querySelector<HTMLButtonElement>('[data-step]:not([data-step^="-"])')!.disabled = number >= max;
@@ -451,6 +456,10 @@ function focusRetrySetting(key: string) {
   }
 }
 
+function retryableWordImportError(reason?: string) {
+  return reason === "custom-word-import-write" || reason === "custom-word-import-conflict";
+}
+
 function renderStatus() {
   refreshResetControls();
   const wordEditingUnavailable = pending.has("CustomWords") || Boolean(retryWordEdit);
@@ -459,10 +468,10 @@ function renderStatus() {
   const cancelImport = root.querySelector<HTMLButtonElement>("#cancel-word-import");
   if (cancelImport) {
     cancelImport.hidden = pending.has("CustomWords") ||
-      saveFailures.get("CustomWords")?.reason !== "custom-word-import-write";
+      !retryableWordImportError(saveFailures.get("CustomWords")?.reason);
   }
   const exportButton = root.querySelector<HTMLButtonElement>("#export-words");
-  if (exportButton) exportButton.disabled = wordExporting || pending.has("CustomWords");
+  if (exportButton) exportButton.disabled = Boolean(wordExportJob) || pending.has("CustomWords");
   const node = root.querySelector<HTMLElement>("#save-status");
   if (!node) return;
   const previousRetry = node.querySelector<HTMLButtonElement>(".status-retry");
@@ -813,10 +822,12 @@ function numberRow(key: string, label: string, help: string, value: number) {
   const { min, max } = numberBounds(key);
   const { scale, increment, unit } = numberPresentation(key);
   const unitId = `unit-${key}`;
+  const inputAttributes = scale === 1 ? `type="number" min="${min}" max="${max}" step="1"`
+    : `type="text" inputmode="decimal" role="spinbutton" aria-describedby="${unitId}" aria-valuemin="${min / scale}" aria-valuemax="${max / scale}" aria-valuenow="${value / scale}"`;
   return `<div class="setting-row number-row" data-setting="${key}" tabindex="-1"><span class="row-copy"><span class="row-title">${t(label)}</span>${help ? `<span class="row-help">${t(help)}</span>` : ""}</span>
     <span class="control-wrap stepper">
       <button type="button" data-step="-${increment}" data-target="${key}" aria-label="${t("action.decrease")}" title="${t("action.decrease")}" ${value <= min ? "disabled" : ""}>${icon("remove")}</button>
-      <input ${scale === 1 ? `type="number" min="${min}" max="${max}" step="1"` : `type="text" inputmode="decimal" aria-describedby="${unitId}"`} id="setting-${key}" data-number="${key}" aria-label="${t(label)}" value="${value / scale}">
+      <input ${inputAttributes} id="setting-${key}" data-number="${key}" aria-label="${t(label)}" value="${value / scale}">
       <button type="button" data-step="${increment}" data-target="${key}" aria-label="${t("action.increase")}" title="${t("action.increase")}" ${value >= max ? "disabled" : ""}>${icon("add")}</button>
       ${unit ? `<span class="number-unit row-help" id="${unitId}">${t(unit)}</span>` : ""}
     </span></div>`;
@@ -1124,6 +1135,7 @@ function wordsPage() {
     <p id="word-edit-status" class="word-import-status" role="status">${wordEditMessage ? escape(t(wordEditMessage)) : ""}</p></section>
   <section class="card" data-setting="CustomWords" tabindex="-1"><div class="card-heading"><h2>${icon("menu_book")}<span id="word-count">${t("group.customWords")} (${customWords.length})</span></h2><div class="word-actions"><button type="button" id="import-words">${icon("file_upload")}<span>${platformActionLabel("action.importWords")}</span></button><button type="button" id="export-words">${icon("file_download")}<span>${t("action.exportWords")}</span></button><input id="word-file" type="file" accept=".tsv,.txt,text/plain" hidden></div></div>
     <p id="word-import-status" class="word-import-status" role="status" aria-live="polite">${escape(wordImportMessage)}</p>
+    <p id="word-export-status" class="word-import-status" role="status">${escape(wordExportMessage)}</p>
     <button type="button" id="cancel-word-import" class="status-retry" hidden>${t("action.cancelImport")}</button>
     <button type="button" id="undo-word-delete" class="status-retry" ${removedWord ? "" : "hidden"}>${t("action.undoDelete")}</button>
     ${settings.platform !== "windows" ? `<label class="word-search" ${customWords.length > 8 ? "" : "hidden"}>${icon("search")}<input id="word-search" type="search" value="${escape(wordQuery)}" placeholder="${t("field.searchWords")}" aria-label="${t("field.searchWords")}"></label>` : ""}
@@ -1499,6 +1511,17 @@ function bind() {
   root.querySelectorAll<HTMLInputElement>("input[data-number]").forEach(input => {
     const key = input.dataset.number!;
     const { scale, increment } = numberPresentation(key);
+    if (scale !== 1) {
+      const { min, max } = numberBounds(key);
+      input.addEventListener("input", () => {
+        const edited = numberInStorageUnits(input, scale);
+        if (Number.isInteger(edited) && edited >= min && edited <= max) {
+          input.setAttribute("aria-valuenow", String(edited / scale));
+        } else {
+          input.removeAttribute("aria-valuenow");
+        }
+      });
+    }
     input.addEventListener("change", () => {
       const value = numberInStorageUnits(input, scale);
       if (scale !== 1 && !Number.isInteger(value)) {
@@ -1509,11 +1532,13 @@ function bind() {
       commitNumber(key, value);
     });
     input.addEventListener("keydown", event => {
+      if (event.isComposing) return;
       if (event.key === "Enter") input.blur();
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
       const raw = numberInStorageUnits(input, scale);
-      const base = Number.isInteger(raw) ? raw : Number(currentConfigValue(key));
+      const useEdited = scale === 1 ? Number.isFinite(raw) : Number.isInteger(raw);
+      const base = useEdited ? Math.round(raw) : Number(currentConfigValue(key));
       commitNumber(key, base + (event.key === "ArrowUp" ? increment : -increment));
     });
   });
@@ -1601,7 +1626,7 @@ function bind() {
     }
   });
   root.querySelector<HTMLButtonElement>("#cancel-word-import")?.addEventListener("click", () => {
-    if (pending.has("CustomWords") || saveFailures.get("CustomWords")?.reason !== "custom-word-import-write") return;
+    if (pending.has("CustomWords") || !retryableWordImportError(saveFailures.get("CustomWords")?.reason)) return;
     retryWordEdit = undefined;
     saveFailures.delete("CustomWords");
     wordImportStatus("", wordImportVersion);
@@ -1610,31 +1635,24 @@ function bind() {
   });
 }
 
-async function exportWords() {
-  if (wordExporting || pending.has("CustomWords")) return;
-  wordExporting = true;
-  renderStatus();
-  try {
-    // Back up the on-disk dictionary, including changes made by another window or editor.
-    const words = await invoke<CustomWord[]>("load_custom_words");
-    const contents = [CUSTOM_WORD_BACKUP_HEADER, ...words.map(({code, word, frequency, extra_columns}) => {
-      const fields = [code, word];
-      if (frequency != null || extra_columns != null) fields.push(frequency ?? "");
-      if (extra_columns != null) fields.push(extra_columns);
-      return fields.join("\t");
-    })].join("\n") + "\n";
-    const url = URL.createObjectURL(new Blob([contents], { type: "text/tab-separated-values;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "wowtype-custom-words.tsv";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {
-    status(t("status.exportFailed"));
-  } finally {
-    wordExporting = false;
+function exportWords() {
+  if (wordExportJob || pending.has("CustomWords")) return;
+  const setMessage = (message: string) => {
+    wordExportMessage = message;
+    const node = root.querySelector<HTMLElement>("#word-export-status");
+    if (node) node.textContent = message;
+  };
+  setMessage(t("status.exporting"));
+  wordExportJob = invoke<string>("export_custom_words").then(name => {
+    setMessage(t("status.exportSaved").replace("{file}", name));
+  }).catch(() => {
+    wordExportFailureVersion += 1;
+    setMessage(t("status.exportFailed"));
+  }).finally(() => {
+    wordExportJob = undefined;
     renderStatus();
-  }
+  });
+  renderStatus();
 }
 
 function importWords(file: File) {
@@ -1658,16 +1676,18 @@ function importWords(file: File) {
       refreshWordList();
     } catch (error) {
       const message = String(error || "");
-      if (message === "custom-word-import-write") {
+      if (retryableWordImportError(message)) {
         // Keep the File, so large imports do not retain another decoded copy.
         retryWordEdit = run;
         saveFailures.set("CustomWords", { value: "", reason: message });
         saveMessage = "";
-        wordImportStatus(t("status.importWriteFailed"), version);
+        wordImportStatus(t(message === "custom-word-import-conflict" ? "status.importConflict" : "status.importWriteFailed"), version);
       } else if (message === "custom-word-import-read") {
         wordImportStatus(t("status.importReadFailed"), version);
       } else if (message.startsWith("frequency-too-long:")) {
         wordImportStatus(t("status.importFrequencyTooLong").replace("{line}", message.slice("frequency-too-long:".length)), version);
+      } else if (message.startsWith("invalid-backup-code:")) {
+        wordImportStatus(t("status.importInvalidBackupCode").replace("{line}", message.slice("invalid-backup-code:".length)), version);
       } else if (message.includes("word-limit") || message.includes("too large")) {
         wordImportStatus(t("status.importWordLimit"), version);
       } else if (message.includes("empty-import")) {
@@ -1791,17 +1811,23 @@ async function start() {
 
 function installCloseGuard() {
   void getCurrentWindow().onCloseRequested((event) => {
-    if (allowWindowClose || (pending.size === 0 && wordImportsInFlight === 0 && saveFailures.size === 0)) return;
+    if (allowWindowClose || (pending.size === 0 && wordImportsInFlight === 0 && !wordExportJob && saveFailures.size === 0)) return;
     event.preventDefault();
     if (closeGuardBusy) return;
     closeGuardBusy = true;
     const importFailuresAtClose = wordImportFailureVersion;
+    const exportFailuresAtClose = wordExportFailureVersion;
     const drain = async () => {
-      while (pending.size || wordImportsInFlight > 0) {
-        await Promise.all([...writeQueues.values(), wordWriteQueue]);
+      while (pending.size || wordImportsInFlight > 0 || wordExportJob) {
+        await Promise.all([...writeQueues.values(), wordWriteQueue, wordExportJob]);
       }
       if (wordImportFailureVersion > importFailuresAtClose && wordImportMessage &&
           !(await confirmAction(t("confirm.closeAfterImportError")))) {
+        closeGuardBusy = false;
+        return;
+      }
+      if (wordExportFailureVersion > exportFailuresAtClose &&
+          !(await confirmAction(t("confirm.closeAfterExportError")))) {
         closeGuardBusy = false;
         return;
       }
@@ -1810,7 +1836,7 @@ function installCloseGuard() {
         return;
       }
       closeGuardBusy = false;
-      if (pending.size === 0 && wordImportsInFlight === 0) {
+      if (pending.size === 0 && wordImportsInFlight === 0 && !wordExportJob) {
         allowWindowClose = true;
         await getCurrentWindow().close();
       }
