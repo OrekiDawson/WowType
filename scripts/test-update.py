@@ -29,7 +29,7 @@ functions = {
     "current_version", "development_build", "dpkg_version", "read_os_release", "update_platform",
     "package_version", "install_commands", "plan_update", "download_updates", "http_open",
     "release_info", "pick_release", "fetch_latest", "fetch_latest_api", "fetch_latest_web", "web_release",
-    "release_notes", "parse_version", "release_highlights", "require_network", "network_allowed",
+    "release_notes", "parse_version", "release_highlights", "require_network", "network_allowed", "query_network_policy",
 }
 constants = {"VERSION", "HOMEPAGE", "INSTALL_GUIDE", "REPO", "ENGINE_PKG", "RELEASE_API", "RELEASES_API",
              "RELEASES_PAGE", "RELEASES_LATEST_PAGE", "RELEASES_ATOM", "RELEASES_DOWNLOAD", "APP_TAG",
@@ -43,55 +43,61 @@ nodes.append(next(node for node in window.body if isinstance(node, ast.FunctionD
 updater = dict(hashlib=hashlib, json=json, os=os, re=re, shlex=shlex, subprocess=subprocess, time=time, urllib=urllib,
                lru_cache=lru_cache, __file__=str(SCRIPT))
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SCRIPT), "exec"), updater)
-policy_check = updater["network_allowed"]
-updater["network_allowed"] = lambda: True
+policy_check = updater["query_network_policy"]
+updater["query_network_policy"] = lambda: (True, "")
 
 
 class UpdateTests(unittest.TestCase):
     def test_policy_query_uses_installed_sibling_and_fails_closed(self):
-        self.addCleanup(updater.__setitem__, "OFFLINE_NOTE", updater["OFFLINE_NOTE"])
-        self.addCleanup(policy_check.cache_clear)
-        policy_check.cache_clear()
-        sibling = os.path.join(os.path.dirname(os.path.realpath(SCRIPT)), "wowtype-sync")
+        sibling = os.path.join(os.path.dirname(os.path.realpath(SCRIPT)), "wowtype-check")
         with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
              patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run, \
              patch.dict(os.environ, {"WOWTYPE_SYNC_BIN": "/untrusted/tool"}):
-            self.assertTrue(policy_check())
-            self.assertEqual(run.call_args.args[0], [sibling, "network-policy"])
-        policy_check.cache_clear()
+            self.assertTrue(policy_check()[0])
+            self.assertEqual(run.call_args.args[0], [sibling, "--network-policy"])
         with patch.object(os, "access", return_value=False), patch.object(subprocess, "run") as run:
-            self.assertFalse(policy_check())
-            self.assertIn("网络策略不可用", updater["OFFLINE_NOTE"])
+            allowed, reason = policy_check()
+            self.assertFalse(allowed)
+            self.assertIn("网络策略不可用", reason)
             run.assert_not_called()
-        policy_check.cache_clear()
         with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
              patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=2)):
-            self.assertFalse(policy_check())
-            self.assertIn("网络策略不可用", updater["OFFLINE_NOTE"])
-        policy_check.cache_clear()
+            allowed, reason = policy_check()
+            self.assertFalse(allowed)
+            self.assertIn("网络策略不可用", reason)
         with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
              patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1)):
-            self.assertFalse(policy_check())
-            self.assertIn("强制离线", updater["OFFLINE_NOTE"])
-        policy_check.cache_clear()
+            allowed, reason = policy_check()
+            self.assertFalse(allowed)
+            self.assertIn("强制离线", reason)
 
     def test_policy_query_shares_timeout_across_candidates(self):
-        self.addCleanup(updater.__setitem__, "OFFLINE_NOTE", updater["OFFLINE_NOTE"])
-        self.addCleanup(policy_check.cache_clear)
-        policy_check.cache_clear()
         with patch.object(os, "access", return_value=True), \
              patch.object(time, "monotonic", side_effect=[10.0, 10.0, 12.0]), \
              patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("policy", 2)) as run:
-            self.assertFalse(policy_check())
+            allowed, reason = policy_check()
+            self.assertFalse(allowed)
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.kwargs["timeout"], 2.0)
-            self.assertIn("网络策略不可用", updater["OFFLINE_NOTE"])
+            self.assertIn("网络策略不可用", reason)
 
     def test_offline_policy_blocks_update_before_web_access(self):
-        with patch.dict(updater, network_allowed=lambda: False, OFFLINE_NOTE="当前系统强制离线，联网功能不可用"), \
+        with patch.dict(updater, query_network_policy=lambda: (False, "当前系统强制离线，联网功能不可用")), \
              patch.object(urllib.request, "urlopen") as opener:
             with self.assertRaisesRegex(PermissionError, "强制离线"):
                 updater["fetch_latest"](False)
+            opener.assert_not_called()
+
+    def test_update_rechecks_policy_after_setup_has_cached_permission(self):
+        network_allowed = updater["network_allowed"]
+        self.addCleanup(network_allowed.cache_clear)
+        self.addCleanup(updater.__setitem__, "OFFLINE_NOTE", updater["OFFLINE_NOTE"])
+        network_allowed.cache_clear()
+        policy = Mock(side_effect=[(True, ""), (False, "强制离线")])
+        with patch.dict(updater, query_network_policy=policy), patch.object(urllib.request, "urlopen") as opener:
+            self.assertTrue(network_allowed())
+            with self.assertRaisesRegex(PermissionError, "强制离线"):
+                updater["http_open"]("https://example.invalid/update")
             opener.assert_not_called()
 
     def platform(self, info, machine="x86_64", immutable=False):
@@ -397,12 +403,14 @@ class UpdateTests(unittest.TestCase):
                     return proc
                 gui = SimpleNamespace(Subprocess=SimpleNamespace(new=start),
                                       SubprocessFlags=SimpleNamespace(STDOUT_PIPE=1, STDERR_MERGE=2))
-                glib = SimpleNamespace(Error=RuntimeError, SOURCE_REMOVE=False)
+                glib = SimpleNamespace(Error=RuntimeError, SOURCE_REMOVE=False,
+                                       idle_add=lambda callback, *args: callback(*args))
+                threaded = SimpleNamespace(Thread=lambda target, daemon: SimpleNamespace(start=target))
                 window = SimpleNamespace(progress=Mock(), install_row=Mock(), restart_row=Mock(),
                                          latest_row=Mock(), release={"version": "0.3.9"},
                                          install_failed=Mock(), toast=Mock(), updated=False,
                                          ask_restart_after_update=Mock())
-                with patch.dict(updater, Gio=gui, GLib=glib, log=lambda _m: None,
+                with patch.dict(updater, Gio=gui, GLib=glib, threading=threaded, log=lambda _m: None,
                                 update_platform=lambda: ("pacman", "archlinux", "x86_64", "")):
                     updater["run_installer"](window, ["/tmp/wowtype.pkg.tar.zst"])
                 self.assertEqual(len(commands), expected_calls)

@@ -17,7 +17,7 @@ BUILD=$(realpath -m "${WOWTYPE_ADDON_TEST_BUILD:-fcitx5-addon/build-test}")
 cargo build --release -p wowtype-core
 SYNC_BIN=$PWD/target/release/wowtype-sync
 OFFLINE_TEST=0
-"$SYNC_BIN" network-policy || case "$?" in
+"$PWD/target/release/wowtype-check" --network-policy || case "$?" in
   1) OFFLINE_TEST=1 ;;
   *) echo '无法检查当前系统的 WowType 网络策略' >&2; exit 1 ;;
 esac

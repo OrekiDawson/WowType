@@ -618,7 +618,7 @@ jobs:
             deepin*)
               test -f /usr/share/wowtype/offline-required
               offline=0
-              wowtype-sync network-policy || offline=$?
+              wowtype-check --network-policy || offline=$?
               test "$offline" -eq 1
               denied=0
               wowtype-sync ping --relay https://example.invalid >/tmp/wowtype-sync-offline.txt || denied=$?
@@ -627,7 +627,7 @@ jobs:
               ;;
             *)
               test ! -e /usr/share/wowtype/offline-required
-              wowtype-sync network-policy
+              wowtype-check --network-policy
               ;;
           esac
           wowtype-show --lexicon /usr/share/wowtype/lexicon.tsv nihao | tee /tmp/show.txt

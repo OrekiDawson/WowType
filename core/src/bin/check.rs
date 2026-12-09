@@ -4,6 +4,7 @@
 //! wowtype-check [--lexicon path] [--lm tsv] [--arpa file] [--s2t tsv] [--user-dict tsv]
 //! wowtype-check --nnlm <文件>   只试着解析字级神经语言模型：读得出来打印字表大小、退出码 0，否则 1
 //!                               （设置界面导入微信输入法的模型前用它，不看版本号）
+//! wowtype-check --network-policy   只检查系统联网策略，0 允许，1 强制离线
 //! ```
 //!
 //! 默认读与插件相同的环境变量（WOWTYPE_LEXICON / WOWTYPE_LM / WOWTYPE_S2T / WOWTYPE_USER_DICT），
@@ -51,6 +52,10 @@ fn env_or(name: &str, default: &str) -> String {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--network-policy") {
+        std::process::exit(i32::from(!wowtype_platform_policy::NetworkPolicy::current().allows_network()));
+    }
     let mut lexicon = env_or("WOWTYPE_LEXICON", "/usr/share/wowtype/lexicon.tsv");
     let default_lm = if Path::new("/usr/share/wowtype/words.lm").exists() {
         "/usr/share/wowtype/words.lm"
@@ -62,7 +67,6 @@ fn main() {
     let mut s2t = env_or("WOWTYPE_S2T", "/usr/share/wowtype/s2t.tsv");
     let mut user_dict = env_or("WOWTYPE_USER_DICT", "");
 
-    let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--nnlm") {
         let Some(path) = args.get(2) else {
             eprintln!("用法：wowtype-check --nnlm <文件>");
@@ -92,6 +96,7 @@ fn main() {
             "--user-dict" => user_dict = take(&mut i),
             "-h" | "--help" => {
                 println!("wowtype-check [--lexicon path] [--lm tsv] [--arpa file] [--s2t tsv] [--user-dict tsv]");
+                println!("wowtype-check --network-policy");
                 return;
             }
             other => {

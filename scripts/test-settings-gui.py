@@ -715,6 +715,9 @@ def run(app):
     def offline_link():
         policy_globals = win.open_url.__func__.__globals__
         original = policy_globals["network_allowed"]
+        original_query = policy_globals["query_network_policy"]
+        original_toast = win.toast
+        notices = []
         try:
             policy_globals["network_allowed"] = lambda: False
             url = "https://example.invalid/licence"
@@ -723,9 +726,19 @@ def run(app):
             address = box.get_last_child()
             check(isinstance(address, Gtk.Label) and address.get_selectable(), "离线页面应提供可复制地址")
             check(url in address.get_text(), "离线地址应完整显示")
-            check(win.open_url(url), "应由 WowType 处理外部链接")
+            policy_globals["network_allowed"] = lambda: True
+            policy_globals["query_network_policy"] = lambda: (False, "强制离线")
+            win.toast = notices.append
+            info = win.info_button("授权说明", [("许可证", url)])
+            link = info.get_popover().get_child().get_last_child()
+            check(isinstance(link, Gtk.LinkButton), "初始在线布局应保留链接")
+            check(link.emit("activate-link"), "应由 WowType 拦截外部链接")
+            pump(0.5)
+            check(notices == ["强制离线"], "点击链接应重新检查联网策略")
         finally:
+            win.toast = original_toast
             policy_globals["network_allowed"] = original
+            policy_globals["query_network_policy"] = original_query
     step("离线时显示可复制地址", offline_link)
     step("用编辑器打开自定义词", win.on_open_custom)
     pump(1)
