@@ -220,6 +220,14 @@ mod status_bar_position {
 }
 
 #[tauri::command]
+fn status_bar_position_saved() -> bool {
+    #[cfg(target_os = "windows")]
+    { return status_bar_position::saved(); }
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
+#[tauri::command]
 fn reset_status_bar_position() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     { return status_bar_position::reset(); }
@@ -1954,6 +1962,7 @@ fn main() {
             load_settings,
             default_settings,
             save_setting,
+            status_bar_position_saved,
             reset_status_bar_position,
             load_custom_words,
             dictionary_sources,

@@ -72,6 +72,8 @@ let installedVersion: string | undefined;
 let updateState: UpdateState = { kind: "idle" };
 let updateInstallerOpening = false;
 let updateInstallerError = "";
+let statusBarPositionRequest = 0;
+let statusBarPositionResetting = false;
 let statsReport: StatsReport = { enabled: false, days: [], totalChars: 0, activeMs: 0 };
 let searchQuery = "";
 let wordQuery = "";
@@ -970,10 +972,28 @@ function statusBarSection() {
     ${checkboxGroup("group.statusBarFeatures", statusBarFeatures.map(([key, label]) => [key, label, settings.statusBar[key]]))}
     <div class="setting-row" data-setting="StatusBarPosition" tabindex="-1">
       <span class="row-copy"><span class="row-title">${t("statusBar.position")}</span></span>
-      <button type="button" class="md3-update-button" id="reset-status-bar-position" ${settings.statusBarPositionSaved ? "" : "disabled"}>
+      <button type="button" class="md3-update-button" id="reset-status-bar-position" ${settings.statusBarPositionSaved && !statusBarPositionResetting ? "" : "disabled"}>
         ${icon("restart_alt")}${t("statusBar.resetPosition")}</button>
     </div>
   </section>`;
+}
+
+function syncStatusBarPositionButton() {
+  const button = root.querySelector<HTMLButtonElement>("#reset-status-bar-position");
+  if (button) button.disabled = statusBarPositionResetting || !settings.statusBarPositionSaved;
+}
+
+async function refreshStatusBarPosition() {
+  if (settings.platform !== "windows" || currentPage !== "appearance" || statusBarPositionResetting) return;
+  const request = ++statusBarPositionRequest;
+  try {
+    const saved = await invoke<boolean>("status_bar_position_saved");
+    if (request !== statusBarPositionRequest) return;
+    settings.statusBarPositionSaved = saved;
+    syncStatusBarPositionButton();
+  } catch {
+    // Keep the last confirmed state when the window is closing.
+  }
 }
 
 function updatePage() {
@@ -1252,6 +1272,7 @@ function navigate(page: SettingsPage, setting?: string) {
   navigationOpen = false;
   localStorage.setItem("wowtype.settings.page", currentPage);
   render();
+  void refreshStatusBarPosition();
   if (!setting) root.querySelector<HTMLElement>(".page-heading h1")?.focus({ preventScroll: true });
 }
 
@@ -1613,16 +1634,20 @@ function bind() {
     if (file) void importWords(file);
   });
   root.querySelector<HTMLButtonElement>("#export-words")?.addEventListener("click", () => void exportWords());
-  root.querySelector<HTMLButtonElement>("#reset-status-bar-position")?.addEventListener("click", async event => {
-    const button = event.currentTarget as HTMLButtonElement;
-    button.disabled = true;
+  root.querySelector<HTMLButtonElement>("#reset-status-bar-position")?.addEventListener("click", async () => {
+    if (statusBarPositionResetting || !settings.statusBarPositionSaved) return;
+    ++statusBarPositionRequest;
+    statusBarPositionResetting = true;
+    syncStatusBarPositionButton();
     try {
       await invoke("reset_status_bar_position");
       settings.statusBarPositionSaved = false;
       status(t("statusBar.positionReset"));
     } catch {
-      button.disabled = false;
       status(t("statusBar.positionFailed"));
+    } finally {
+      statusBarPositionResetting = false;
+      syncStatusBarPositionButton();
     }
   });
   root.querySelector<HTMLButtonElement>("#cancel-word-import")?.addEventListener("click", () => {
@@ -1792,6 +1817,7 @@ async function start() {
     if (savedPage && Object.hasOwn(pageContent, savedPage)) currentPage = savedPage;
     installCloseGuard();
     render();
+    window.addEventListener("focus", () => void refreshStatusBarPosition());
     void invoke<string>("installed_version").catch(() => "").then(version => {
       installedVersion ??= version;
       refreshUpdatePage();
