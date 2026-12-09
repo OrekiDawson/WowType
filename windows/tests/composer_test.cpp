@@ -1379,6 +1379,22 @@ int main(int argc, char **argv) {
         std::filesystem::remove(alias);
         check(exportDevlogFiles(log.wstring(), target.wstring()).status == DevlogExportStatus::Empty,
               "缺少打字记录时不创建导出文件");
+        // 模拟日志在打开两个槽位之间轮转，必须识别首次创建和替换已有日志。
+        { std::ofstream out(log, std::ios::binary); out << "首次轮转\n"; }
+        DevlogHandle oldObserved(openDevlogSource(old.wstring()));
+        check(MoveFileExW(log.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING) != 0, "轮转到空槽位");
+        bool unchanged = true;
+        check(devlogSourceMatches(old.wstring(), oldObserved.get(), unchanged) == ERROR_SUCCESS && !unchanged,
+              "识别首次轮转占用旧日志槽位");
+        oldObserved.reset(openDevlogSource(old.wstring()));
+        { std::ofstream out(log, std::ios::binary); out << "后续轮转\n"; }
+        const auto previousLog = dir / "devlog-export-previous.jsonl";
+        check(MoveFileW(old.c_str(), previousLog.c_str()) != 0 && MoveFileW(log.c_str(), old.c_str()) != 0,
+              "旧文件句柄存活期间更换轮转槽位");
+        check(devlogSourceMatches(old.wstring(), oldObserved.get(), unchanged) == ERROR_SUCCESS && !unchanged,
+              "已有旧日志句柄存活时仍识别轮转替换");
+        oldObserved.close();
+        std::filesystem::remove(previousLog);
         { std::ofstream out(old, std::ios::binary); out << "旧记录\n"; }
         check(exportDevlogFiles(log.wstring(), log.wstring()).status == DevlogExportStatus::SourceDestination,
               "原始记录暂时不存在时也拒绝覆盖其路径");

@@ -18,6 +18,10 @@ public:
     DevlogHandle(const DevlogHandle &) = delete;
     DevlogHandle &operator=(const DevlogHandle &) = delete;
     HANDLE get() const { return handle_; }
+    void reset(HANDLE handle) {
+        close();
+        handle_ = handle;
+    }
     void close() {
         if (handle_ != INVALID_HANDLE_VALUE) {
             CloseHandle(handle_);
@@ -42,6 +46,29 @@ inline bool devlogSameFile(HANDLE first, HANDLE second, bool &same) {
     same = a.dwVolumeSerialNumber == b.dwVolumeSerialNumber && a.nFileIndexHigh == b.nFileIndexHigh &&
            a.nFileIndexLow == b.nFileIndexLow;
     return true;
+}
+
+inline bool devlogMissing(DWORD error) {
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+}
+
+inline HANDLE openDevlogSource(const std::wstring &name) {
+    return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+inline DWORD devlogSourceMatches(const std::wstring &name, HANDLE original, bool &same) {
+    DevlogHandle observed(openDevlogSource(name));
+    if (observed.get() == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        same = original == INVALID_HANDLE_VALUE;
+        return devlogMissing(error) ? ERROR_SUCCESS : error;
+    }
+    if (original == INVALID_HANDLE_VALUE) {
+        same = false;
+        return ERROR_SUCCESS;
+    }
+    return devlogSameFile(original, observed.get(), same) ? ERROR_SUCCESS : GetLastError();
 }
 
 // 文件暂时不存在时也要拒绝其路径，包括通过目录链接到同一父目录的别名。
@@ -88,19 +115,28 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         if (!devlogSamePath(source, destination, same)) return failure(GetLastError());
         if (same) return {DevlogExportStatus::SourceDestination, 0};
     }
-    auto openSource = [](const std::wstring &name) {
-        return CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    };
-    DevlogHandle oldFile(openSource(oldPath));
-    DWORD oldError = oldFile.get() == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
-    DevlogHandle currentFile(openSource(path));
-    DWORD currentError = currentFile.get() == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
-    auto missing = [](DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; };
-    if ((oldError != ERROR_SUCCESS && !missing(oldError)) ||
-        (currentError != ERROR_SUCCESS && !missing(currentError))) {
-        return failure(oldError != ERROR_SUCCESS && !missing(oldError) ? oldError : currentError);
+    DevlogHandle oldFile, currentFile;
+    bool stable = false;
+    for (int attempt = 0; attempt < 3 && !stable; ++attempt) {
+        if (cancel && cancel->load()) return {DevlogExportStatus::Cancelled, 0};
+        for (const auto &source : {std::pair<const std::wstring &, DevlogHandle &>{oldPath, oldFile},
+                                   std::pair<const std::wstring &, DevlogHandle &>{path, currentFile}}) {
+            HANDLE handle = openDevlogSource(source.first);
+            if (handle == INVALID_HANDLE_VALUE) {
+                const DWORD error = GetLastError();
+                if (!devlogMissing(error)) return failure(error);
+            }
+            source.second.reset(handle);
+        }
+        // 首次轮转也会改变旧日志槽位的存在状态。先确认两份句柄都仍指向对应槽位。
+        bool oldMatches = false, currentMatches = false;
+        DWORD error = devlogSourceMatches(oldPath, oldFile.get(), oldMatches);
+        if (error != ERROR_SUCCESS) return failure(error);
+        error = devlogSourceMatches(path, currentFile.get(), currentMatches);
+        if (error != ERROR_SUCCESS) return failure(error);
+        stable = oldMatches && currentMatches;
     }
+    if (!stable) return {};
 
     LARGE_INTEGER oldSize{}, currentSize{};
     if ((oldFile.get() != INVALID_HANDLE_VALUE &&
@@ -121,9 +157,36 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         }
     } else {
         const DWORD error = GetLastError();
-        if (!missing(error)) return failure(error);
+        if (!devlogMissing(error)) return failure(error);
     }
     target.close();
+
+    // 按打开时的大小取得本地快照。Windows 不能替换仍有打开句柄的旧日志，
+    // 因此在打开导出目标之前释放两份日志，慢盘不会延长轮转受阻时间。
+    constexpr unsigned long long maxSnapshotBytes = 64ull * 1024 * 1024;
+    if (static_cast<unsigned long long>(oldSize.QuadPart)
+            + static_cast<unsigned long long>(currentSize.QuadPart) > maxSnapshotBytes) return {};
+    std::string snapshot;
+    snapshot.reserve(static_cast<size_t>(oldSize.QuadPart + currentSize.QuadPart));
+    for (const auto &source : {std::pair<HANDLE, LARGE_INTEGER>{oldFile.get(), oldSize},
+                               std::pair<HANDLE, LARGE_INTEGER>{currentFile.get(), currentSize}}) {
+        if (source.first == INVALID_HANDLE_VALUE) continue;
+        const auto begin = snapshot.size();
+        snapshot.resize(begin + static_cast<size_t>(source.second.QuadPart));
+        for (size_t offset = begin; offset < snapshot.size();) {
+            if (cancel && cancel->load()) return {DevlogExportStatus::Cancelled, 0};
+            DWORD read = 0;
+            const DWORD requested = static_cast<DWORD>(std::min<size_t>(snapshot.size() - offset, 16384));
+            if (!ReadFile(source.first, snapshot.data() + offset, requested, &read, nullptr)) return failure(GetLastError());
+            if (read == 0) return {};
+            offset += read;
+        }
+        if (snapshot.compare(begin, 3, "\xEF\xBB\xBF") == 0) snapshot.erase(begin, 3);
+    }
+    oldFile.close();
+    currentFile.close();
+    if (snapshot.empty()) return {DevlogExportStatus::Empty, 0};
+    const size_t lines = std::count(snapshot.begin(), snapshot.end(), '\n');
 
     // 导出记录包含明文，禁止继承目标目录对其他账户开放的权限。
     HANDLE rawToken = nullptr;
@@ -156,7 +219,8 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return {};
         temporary = (std::filesystem::path(destination).parent_path() /
                      (L".wowtype-" + std::to_wstring(random) + L".tmp")).wstring();
-        output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, &security, CREATE_NEW,
+        output = CreateFileW(temporary.c_str(), GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+                             &security, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
         if (output != INVALID_HANDLE_VALUE) break;
         const DWORD error = GetLastError();
@@ -175,57 +239,29 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
         }
         return failure(error);
     }
-    size_t lines = 0;
-    bool any = false;
-    bool ok = true;
+    DWORD volumeFlags = 0;
+    bool ok = GetVolumeInformationByHandleW(out.get(), nullptr, 0, nullptr, nullptr, &volumeFlags, nullptr, 0)
+        && (volumeFlags & FILE_PERSISTENT_ACLS);
     bool cancelled = false;
-    char buffer[16384];
-    for (const auto &sourceAndSize : {std::pair<HANDLE, LARGE_INTEGER>{oldFile.get(), oldSize},
-                                      std::pair<HANDLE, LARGE_INTEGER>{currentFile.get(), currentSize}}) {
-        HANDLE source = sourceAndSize.first;
-        if (source == INVALID_HANDLE_VALUE) continue;
-        auto remaining = static_cast<unsigned long long>(sourceAndSize.second.QuadPart);
-        bool firstChunk = true;
-        while (remaining > 0) {
-            if (cancel && cancel->load()) { ok = false; cancelled = true; break; }
-            DWORD count = 0;
-            const DWORD requested = static_cast<DWORD>(std::min<unsigned long long>(remaining, sizeof buffer));
-            const BOOL read = ReadFile(source, buffer, requested, &count, nullptr);
-            if (!read || count == 0) {
-                cancelled = !read && GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
-                ok = false;
-                break;
-            }
-            remaining -= count;
-            DWORD offset = firstChunk && count >= 3 &&
-                static_cast<unsigned char>(buffer[0]) == 0xef &&
-                static_cast<unsigned char>(buffer[1]) == 0xbb &&
-                static_cast<unsigned char>(buffer[2]) == 0xbf ? 3 : 0;
-            firstChunk = false;
-            any = any || count > offset;
-            lines += std::count(buffer + offset, buffer + count, '\n');
-            while (offset < count) {
-                if (cancel && cancel->load()) { ok = false; cancelled = true; break; }
-                DWORD written = 0;
-                const BOOL wrote = WriteFile(out.get(), buffer + offset, count - offset, &written, nullptr);
-                if (!wrote || written == 0) {
-                    cancelled = !wrote && GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
-                    ok = false;
-                    break;
-                }
-                offset += written;
-            }
-            if (!ok) break;
+    for (size_t offset = 0; ok && offset < snapshot.size();) {
+        if (cancel && cancel->load()) { ok = false; cancelled = true; break; }
+        DWORD written = 0;
+        const DWORD requested = static_cast<DWORD>(std::min<size_t>(snapshot.size() - offset, 16384));
+        const BOOL wrote = WriteFile(out.get(), snapshot.data() + offset, requested, &written, nullptr);
+        if (!wrote || written == 0) {
+            cancelled = !wrote && GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
+            ok = false;
+            break;
         }
-        if (!ok) break;
+        offset += written;
     }
     if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
-    if (ok && any && !FlushFileBuffers(out.get())) {
+    if (ok && !FlushFileBuffers(out.get())) {
         cancelled = GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
         ok = false;
     }
     if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
-    if (ok && any) {
+    if (ok) {
         FILE_DISPOSITION_INFO disposition{};
         disposition.DeleteFile = FALSE;
         if (!SetFileInformationByHandle(out.get(), FileDispositionInfo, &disposition, sizeof disposition)) {
@@ -235,16 +271,16 @@ inline DevlogExportResult exportDevlogFiles(const std::wstring &path, const std:
     }
     out.close();
     if (ok && cancel && cancel->load()) { ok = false; cancelled = true; }
-    if (ok && any) {
+    if (ok) {
         if (!MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             cancelled = GetLastError() == ERROR_OPERATION_ABORTED && cancel && cancel->load();
             ok = false;
         }
     }
-    if ((!ok || !any) && !DeleteFileW(temporary.c_str())) {
+    if (!ok && !DeleteFileW(temporary.c_str())) {
         const DWORD error = GetLastError();
         if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return {};
     }
     if (!ok) return {cancelled ? DevlogExportStatus::Cancelled : DevlogExportStatus::Error, 0};
-    return {any ? DevlogExportStatus::Success : DevlogExportStatus::Empty, lines};
+    return {DevlogExportStatus::Success, lines};
 }
