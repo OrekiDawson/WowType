@@ -9,7 +9,10 @@ import sys
 try:
     from fontTools.ttLib import TTCollection
 except ModuleNotFoundError:
-    sys.exit("需要字体构建依赖：python -m pip install --require-hashes --only-binary=:all: -r tools/requirements-gui-fonts.txt")
+    sys.exit(
+        "需要字体构建依赖：python -m pip install --require-hashes --only-binary=:all: "
+        "-r tools/requirements-gui-fonts.txt"
+    )
 
 root = Path(__file__).resolve().parents[1]
 assets = root / "assets/fonts"
@@ -31,7 +34,11 @@ collection = TTCollection(assets / "NotoSansCJK-Variable.ttc", lazy=True, recalc
 try:
     faces = {font["name"].getDebugName(1): font for font in collection.fonts}
     for region in ("SC", "TC", "JP", "KR"):
-        faces[f"Noto Sans CJK {region}"].save(target / f"NotoSansCJK-{region}-Variable.otf", reorderTables=False)
+        font = faces[f"Noto Sans CJK {region}"]
+        font.flavor = "woff"
+        filename = f"NotoSansCJK-{region}-Variable"
+        font.save(target / f"{filename}.woff", reorderTables=False)
+        (target / f"{filename}.otf").unlink(missing_ok=True)
 finally:
     collection.close()
 (target / "NotoSansCJK-Variable.ttc").unlink(missing_ok=True)

@@ -1,10 +1,10 @@
 @font-face{font-family:MiSans;src:url("/fonts/private/MiSans-Variable.ttf") format("truetype");font-weight:100 900;font-display:swap}
 @font-face{font-family:"MiSans TC";src:url("/fonts/private/MiSans-TC-Variable.ttf") format("truetype");font-weight:100 900;font-display:swap}
 @font-face{font-family:"MiSans L3";src:url("/fonts/private/MiSans-L3.ttf") format("truetype");font-weight:400;font-display:swap}
-@font-face{font-family:"Noto Sans CJK SC";src:url("/fonts/NotoSansCJK-SC-Variable.otf") format("opentype");font-weight:100 900;font-display:swap}
-@font-face{font-family:"Noto Sans CJK TC";src:url("/fonts/NotoSansCJK-TC-Variable.otf") format("opentype");font-weight:100 900;font-display:swap}
-@font-face{font-family:"Noto Sans CJK JP";src:url("/fonts/NotoSansCJK-JP-Variable.otf") format("opentype");font-weight:100 900;font-display:swap}
-@font-face{font-family:"Noto Sans CJK KR";src:url("/fonts/NotoSansCJK-KR-Variable.otf") format("opentype");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans CJK SC";src:url("/fonts/NotoSansCJK-SC-Variable.woff") format("woff");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans CJK TC";src:url("/fonts/NotoSansCJK-TC-Variable.woff") format("woff");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans CJK JP";src:url("/fonts/NotoSansCJK-JP-Variable.woff") format("woff");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans CJK KR";src:url("/fonts/NotoSansCJK-KR-Variable.woff") format("woff");font-weight:100 900;font-display:swap}
 @font-face{font-family:"JetBrains Mono";src:url("/fonts/JetBrainsMono-Variable.ttf") format("truetype");font-weight:100 800;font-display:swap}
 @font-face{font-family:"Material Symbols Rounded";src:url("/fonts/material-symbols-rounded.woff2") format("woff2");font-style:normal;font-weight:400;font-display:block}
 :root{font-family:var(--wowtype-ui-font);--wowtype-ui-font:MiSans,"MiSans L3","Noto Sans CJK SC",system-ui,sans-serif;font-weight:400;font-size:13px;color-scheme:light;--bg:#f6f7f6;--surface:#fff;--surface-container:#eff1ef;--surface-high:#e8ebe8;--text:#1b1d1b;--subtle:#646963;--outline:#d9ddd9;--primary:#207653;--on-primary:#fff;--primary-container:#d0f0dc;--focus:rgba(32,118,83,.24);--radius:16px;--small-radius:10px;--space:16px;--content-max:900px;--shadow:0 1px 2px rgba(0,0,0,.035)}
