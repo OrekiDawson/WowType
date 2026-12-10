@@ -118,6 +118,7 @@ Type: files; Name: "{app}\wowtype.dll.old-*"
 Type: files; Name: "{app}\wowtype-settings.exe.old-*"
 
 [Files]
+Source: "{#SourceDir}\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; regserver：装好后调 DllRegisterServer（COM 类、简体中文的输入法配置、能力类别），卸载时先注销
 Source: "{#SourceDir}\wowtype.dll"; DestDir: "{app}"; Flags: ignoreversion regserver uninsrestartdelete
 Source: "{#SourceDir}\wowtype-settings.exe"; DestDir: "{app}"; Flags: ignoreversion

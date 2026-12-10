@@ -58,3 +58,4 @@ nlrgpt2_nnlm.bin
 
 # Windows 输入法构建目录
 build/
+/assets/fonts/private/

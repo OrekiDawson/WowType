@@ -4,6 +4,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <iterator>
 
 #include "globals.h"
 
@@ -85,6 +86,62 @@ bool CandidateWindow::ensureWindow() {
     return true;
 }
 
+void CandidateWindow::loadPrivateFonts() {
+    privateFontsChecked_ = true;
+    ComPtr<IDWriteFactory3> factory;
+    if (FAILED(dwrite_.As(&factory))) {
+        return;
+    }
+    ComPtr<IDWriteFontSetBuilder> builder;
+    if (FAILED(factory->CreateFontSetBuilder(&builder))) {
+        return;
+    }
+    const auto installation = moduleDir();
+    if (installation.empty()) {
+        return;
+    }
+    const auto directory = installation + L"\\fonts\\";
+    constexpr const wchar_t *files[] = {
+        L"private\\MiSans-Variable.ttf", L"private\\MiSans-TC-Variable.ttf",
+        L"private\\MiSans-L3.ttf", L"NotoSansCJK-Variable.ttc"};
+    for (const auto *name : files) {
+        ComPtr<IDWriteFontFile> file;
+        BOOL supported = FALSE;
+        DWRITE_FONT_FILE_TYPE fileType{};
+        DWRITE_FONT_FACE_TYPE faceType{};
+        UINT32 faces = 0;
+        const auto path = directory + name;
+        if (FAILED(factory->CreateFontFileReference(path.c_str(), nullptr, &file)) ||
+            FAILED(file->Analyze(&supported, &fileType, &faceType, &faces)) || !supported) {
+            continue;
+        }
+        for (UINT32 index = 0; index < faces; ++index) {
+            ComPtr<IDWriteFontFaceReference> face;
+            if (SUCCEEDED(factory->CreateFontFaceReference(file.Get(), index, DWRITE_FONT_SIMULATIONS_NONE, &face))) {
+                builder->AddFontFaceReference(face.Get());
+            }
+        }
+    }
+    ComPtr<IDWriteFontSet> fonts;
+    if (FAILED(builder->CreateFontSet(&fonts)) || !fonts->GetFontCount() ||
+        FAILED(factory->CreateFontCollectionFromFontSet(fonts.Get(), &privateFonts_))) {
+        return;
+    }
+    ComPtr<IDWriteFontFallbackBuilder> fallback;
+    if (FAILED(factory->CreateFontFallbackBuilder(&fallback))) {
+        return;
+    }
+    constexpr DWRITE_UNICODE_RANGE unicode{0, 0x10FFFF};
+    const wchar_t *families[] = {L"MiSans L3", L"Noto Sans CJK SC", L"Noto Sans CJK TC",
+                                 L"Noto Sans CJK JP", L"Noto Sans CJK KR"};
+    fallback->AddMapping(&unicode, 1, families, static_cast<UINT32>(std::size(families)), privateFonts_.Get());
+    ComPtr<IDWriteFontFallback> system;
+    if (SUCCEEDED(factory->GetSystemFontFallback(&system))) {
+        fallback->AddMappings(system.Get());
+    }
+    fallback->CreateFontFallback(&fontFallback_);
+}
+
 bool CandidateWindow::ensureResources() {
     if (!d2d_ && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_.GetAddressOf()))) {
         return false;
@@ -93,21 +150,43 @@ bool CandidateWindow::ensureResources() {
                                                reinterpret_cast<IUnknown **>(dwrite_.GetAddressOf())))) {
         return false;
     }
+    if (!privateFontsChecked_) {
+        loadPrivateFonts();
+    }
     if (!textFormat_ || formatSize_ != fontSize_) {
         textFormat_.Reset();
         smallFormat_.Reset();
         formatSize_ = fontSize_;
         const float size = static_cast<float>(fontSize_);
-        if (FAILED(dwrite_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-cn",
-                                             textFormat_.GetAddressOf())) ||
-            FAILED(dwrite_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * 0.72f,
-                                             L"zh-cn", smallFormat_.GetAddressOf()))) {
+        const auto language = GetUserDefaultUILanguage();
+        const auto variant = SUBLANGID(language);
+        const bool traditional = PRIMARYLANGID(language) == LANG_CHINESE &&
+            (variant == SUBLANG_CHINESE_TRADITIONAL || variant == SUBLANG_CHINESE_HONGKONG ||
+             variant == SUBLANG_CHINESE_MACAU);
+        const wchar_t *const locale = traditional ? L"zh-tw" : L"zh-cn";
+        const wchar_t *const family = traditional ? L"Misans TC VF" : L"MiSans VF";
+        const auto createFormat = [&](float pointSize, ComPtr<IDWriteTextFormat> &format) {
+            UINT32 index = 0;
+            BOOL found = FALSE;
+            if (privateFonts_ && SUCCEEDED(privateFonts_->FindFamilyName(family, &index, &found)) && found) {
+                dwrite_->CreateTextFormat(family, privateFonts_.Get(), DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, pointSize, locale, &format);
+            }
+            if (!format && FAILED(dwrite_->CreateTextFormat(L"Microsoft YaHei UI", nullptr,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                pointSize, locale, &format))) {
+                return false;
+            }
+            ComPtr<IDWriteTextFormat1> formatWithFallback;
+            if (fontFallback_ && SUCCEEDED(format.As(&formatWithFallback))) {
+                formatWithFallback->SetFontFallback(fontFallback_.Get());
+            }
+            format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            return true;
+        };
+        if (!createFormat(size, textFormat_) || !createFormat(size * 0.72f, smallFormat_)) {
             return false;
         }
-        textFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        smallFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
     return true;
 }

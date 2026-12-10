@@ -12,6 +12,7 @@
 
 import AppKit
 import CWowtype
+import CoreText
 import InputMethodKit
 
 /// 自检里用的假输入框。
@@ -265,6 +266,17 @@ func modeCommand(_ args: [String]) -> Bool {
     }
     print(mode)
     return request.isEmpty || request == "toggle" || request == mode
+}
+
+if let resources = Bundle.main.resourceURL {
+    let fonts = resources.appendingPathComponent("fonts")
+    for file in [
+        "private/MiSans-Variable.ttf", "private/MiSans-TC-Variable.ttf",
+        "private/MiSans-L3.ttf", "NotoSansCJK-Variable.ttc"
+    ] {
+        let url = fonts.appendingPathComponent(file) as CFURL
+        CTFontManagerRegisterFontsForURL(url, .process, nil)
+    }
 }
 
 let arguments = CommandLine.arguments

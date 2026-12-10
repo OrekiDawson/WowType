@@ -70,7 +70,8 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 460)
-        window.contentView = NSHostingView(rootView: SettingsView(model: model))
+        window.contentView = NSHostingView(rootView: SettingsView(model: model)
+            .environment(\.font, .custom("MiSansVF-Normal", size: NSFont.systemFontSize)))
         window.delegate = self
         // 设置窗口的主题（SettingsTheme）：换的是窗口的外观，SwiftUI 的 colorScheme 和系统画的控件（开关、下拉框）
         // 都跟着它走。不用 .preferredColorScheme：NSHostingView 放在自己建的 NSWindow 里时它管不到窗口，
@@ -184,7 +185,7 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     @objc private func showAbout() {
         let credits = NSAttributedString(
-            string: "好用的拼音输入法：整句、简拼、按错键纠正。\n代码按 MIT 或 Apache-2.0 双许可证发布。\n词库数据来自 rime-ice（GPL-3.0）。",
+            string: "使用小米 MiSans 字体。\n好用的拼音输入法：整句、简拼、按错键纠正。\n代码按 MIT 或 Apache-2.0 双许可证发布。\n词库数据来自 rime-ice（GPL-3.0）。",
             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                          .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [

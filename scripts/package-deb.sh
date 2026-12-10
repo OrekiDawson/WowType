@@ -136,6 +136,7 @@ check_data() { # <数据目录>
 
 case "$MODE" in
 engine)
+  python3 scripts/prepare-gui-fonts.py
   version=$ARG
   data=${WOWTYPE_DATA_DIR:-dist/data}
   check_data "$data"

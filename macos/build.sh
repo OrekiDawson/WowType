@@ -12,6 +12,7 @@
 # 核心带语音（默认特性）：识别模型是微信输入法的，不随安装包分发，在设置窗口「语音」页从官方 CDN 下载。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/prepare-gui-fonts.py
 
 [[ "$(uname)" == Darwin ]] || { echo "只能在 macOS 上打包" >&2; exit 1; }
 DATA=${1:?用法：macos/build.sh <数据目录> [输出目录]}
@@ -38,7 +39,7 @@ for arch in $ARCHS; do
   swiftc -O -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" -module-name WowType -I macos/CWowtype \
     macos/Sources/Shared/*.swift macos/Sources/App/*.swift \
     "$TARGET_DIR/$rust/release/libwowtype_core.a" \
-    -framework Cocoa -framework InputMethodKit -framework Carbon \
+    -framework Cocoa -framework InputMethodKit -framework Carbon -framework CoreText \
     -framework AVFoundation -framework AudioUnit -framework CoreAudio \
     -liconv -o "$work/WowType-$arch"
   bins+=("$work/WowType-$arch")
@@ -53,6 +54,7 @@ plutil -lint "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
 res="$app/Contents/Resources"
+cp -R assets/fonts "$res/fonts"
 # 图标是单色模板图（黑色 + 透明的矢量 PDF，icons/macos/make-icons.swift 生成）：系统按菜单栏深浅色上色。
 # menu.pdf 16pt，菜单栏和输入法菜单用；caret@2x.pdf 是切换输入法时光标旁提示气泡里的字形。
 cp icons/macos/menu.pdf icons/macos/caret@2x.pdf "$res/"

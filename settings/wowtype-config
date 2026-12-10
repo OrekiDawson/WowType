@@ -8,7 +8,9 @@
   Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
 """
 
+import ctypes
 import hashlib
+import locale
 import json
 import os
 import re
@@ -149,9 +151,50 @@ SYNC_RELAY_KEY_FILE = os.environ.get("WOWTYPE_SYNC_RELAY_KEY_FILE") or os.path.j
 SYNC_RELAY_GUIDE = f"{HOMEPAGE}/tree/main/relay/cloudflare"
 SYNC_PORT = 39217
 ISSUES_URL = f"{HOMEPAGE}/issues/new"
-# 界面上的中文标点要用简体中文字体画，见 SettingsApp.update_font_css；装了哪个用哪个
-CJK_SC_FONTS = ["Noto Sans CJK SC", "Source Han Sans SC", "Source Han Sans CN",
-                "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback"]
+GUI_FONT_FILES = (
+    "private/MiSans-Variable.ttf",
+    "private/MiSans-TC-Variable.ttf",
+    "private/MiSans-L3.ttf",
+    "NotoSansCJK-Variable.ttc",
+)
+GUI_FONT_DIR = "@CMAKE_INSTALL_FULL_DATADIR@/wowtype/fonts"
+
+
+def load_gui_fonts():
+    """仅将随包字体注册到此进程的 Fontconfig 配置。"""
+    program = os.path.dirname(os.path.realpath(__file__))
+    development_fonts = os.path.realpath(os.path.join(program, "..", "assets", "fonts"))
+    directory = development_fonts if os.path.isdir(development_fonts) else GUI_FONT_DIR
+    if directory.startswith("@"):
+        directory = os.path.realpath(os.path.join(program, "..", "share", "wowtype", "fonts"))
+    try:
+        fontconfig = ctypes.CDLL("libfontconfig.so.1")
+        fontconfig.FcConfigGetCurrent.argtypes = []
+        fontconfig.FcConfigGetCurrent.restype = ctypes.c_void_p
+        fontconfig.FcConfigAppFontAddFile.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
+        fontconfig.FcConfigAppFontAddFile.restype = ctypes.c_int
+        configuration = fontconfig.FcConfigGetCurrent()
+        if configuration:
+            for name in GUI_FONT_FILES:
+                path = os.path.join(directory, name)
+                if os.path.isfile(path):
+                    fontconfig.FcConfigAppFontAddFile(configuration, os.fsencode(path))
+    except (OSError, AttributeError):
+        # Fontconfig 不可用时仍使用桌面原有字体。
+        pass
+
+
+def interface_cjk_font(language):
+    tag = language.lower().replace("_", "-")
+    if tag.startswith(("zh-hant", "zh-tw", "zh-hk", "zh-mo")):
+        return "Noto Sans CJK TC"
+    if tag == "ja" or tag.startswith("ja-"):
+        return "Noto Sans CJK JP"
+    if tag == "ko" or tag.startswith("ko-"):
+        return "Noto Sans CJK KR"
+    return "Noto Sans CJK SC"
+
+
 SYSTEM_DATA_DIR = "/usr/share/wowtype"
 LEXICON_CANDIDATES = [
     os.environ.get("WOWTYPE_LEXICON", ""),
@@ -8739,7 +8782,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             license="代码按 MIT 或 Apache-2.0 双许可证发布。\n"
                     "词库数据来自 rime-ice（GPL-3.0）。\n"
                     "语音模型属于腾讯微信输入法，在设置的「语音」页从腾讯服务器下载，不随 WowType 分发。",
-            comments="好用的拼音输入法：整句、简拼、按错键纠正、语音输入。")
+            comments="拼音输入法，支持整句、简拼、纠错和语音输入。\n使用小米 MiSans 字体。")
         about.present(self)
 
 
@@ -8779,14 +8822,14 @@ class SettingsApp(Adw.Application):
                              "打开时显示的页面：general、input、emoji、voice、translate、words、stats、update", "页面")
 
     def do_startup(self):
+        load_gui_fonts()
         Adw.Application.do_startup(self)
         # 仓库里自带的图标（开发和未安装时也能显示；装好后系统图标主题里也有）
         here = os.path.dirname(os.path.abspath(__file__))
         local_icons = os.path.normpath(os.path.join(here, "..", "icons"))
         if os.path.isdir(local_icons):
             Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(local_icons)
-        # 跟在英文后面的「、」「。」，Pango 会去找第一个有这个字的字体，常常找到蒙古文字体，
-        # 标点画在格子正中间。在系统界面字体后面接上简体中文字体，让它先找到这些。
+        # 优先用随包字体，保留桌面字体作为缺字及加载失败时的回退。
         self.font_css = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), self.font_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -8810,9 +8853,14 @@ class SettingsApp(Adw.Application):
     def update_font_css(self):
         name = Gtk.Settings.get_default().props.gtk_font_name or "Sans 11"
         family = Pango.FontDescription.from_string(name).get_family() or "Sans"
-        families = [family] + [f for f in CJK_SC_FONTS if f != family]
-        quoted = ", ".join('"' + f.replace('"', "") + '"' for f in families)
-        css_load(self.font_css, f"window {{ font-family: {quoted}; }}")
+        language, _ = locale.getlocale(locale.LC_MESSAGES)
+        cjk = interface_cjk_font(language or "zh-CN")
+        primary = "Misans TC VF" if cjk == "Noto Sans CJK TC" else cjk
+        if cjk == "Noto Sans CJK SC":
+            primary = "MiSans VF"
+        families = dict.fromkeys((primary, "MiSans VF", "MiSans L3", cjk, family))
+        quoted = ", ".join('"' + f.replace("\\", "").replace('"', "") + '"' for f in families)
+        css_load(self.font_css, f"window {{ font-family: {quoted}, sans-serif; }}")
 
     def set_look(self, theme, accent):
         """换设置窗口的主题、强调色（SettingsTheme、SettingsAccent 的值），马上生效。"""

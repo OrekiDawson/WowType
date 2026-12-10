@@ -9,7 +9,7 @@
 #include <windows.h>
 
 #include <d2d1.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <wrl/client.h>
 
 #include <functional>
@@ -60,6 +60,7 @@ private:
 
     bool ensureWindow();
     bool ensureResources();
+    void loadPrivateFonts();
     void layout();
     void paint();
     float measure(const std::wstring &text, IDWriteTextFormat *format, float *height = nullptr) const;
@@ -73,6 +74,9 @@ private:
     HWND hwnd_ = nullptr;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2d_;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
+    Microsoft::WRL::ComPtr<IDWriteFontCollection1> privateFonts_;
+    Microsoft::WRL::ComPtr<IDWriteFontFallback> fontFallback_;
+    bool privateFontsChecked_ = false;
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat_;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> smallFormat_;
