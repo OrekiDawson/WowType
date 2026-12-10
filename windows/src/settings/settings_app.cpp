@@ -324,6 +324,28 @@ std::wstring installDir() {
     return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
 }
 
+const wchar_t *settingsFontFamily = L"Microsoft YaHei UI";
+
+void loadSettingsFonts() {
+    const auto directory = installDir();
+    if (directory.empty()) {
+        return;
+    }
+    const auto prefix = directory + L"\\fonts\\";
+    const auto language = GetUserDefaultUILanguage();
+    const auto variant = SUBLANGID(language);
+    const bool traditional = PRIMARYLANGID(language) == LANG_CHINESE &&
+        (variant == SUBLANG_CHINESE_TRADITIONAL || variant == SUBLANG_CHINESE_HONGKONG ||
+         variant == SUBLANG_CHINESE_MACAU);
+    const wchar_t *file = traditional ? L"private\\MiSans-TC-Variable.ttf" : L"private\\MiSans-Variable.ttf";
+    if (AddFontResourceExW((prefix + file).c_str(), FR_PRIVATE, nullptr)) {
+        settingsFontFamily = traditional ? L"Misans TC VF" : L"MiSans VF";
+    }
+    for (const auto *fallback : {L"private\\MiSans-L3.ttf", L"NotoSansCJK-Variable.ttc"}) {
+        AddFontResourceExW((prefix + fallback).c_str(), FR_PRIVATE, nullptr);
+    }
+}
+
 /// 新模型（models\ 下的 kLocalModelFile）在了就删掉旁边上一代的，连同它没下完的半截。llama-server 还开着
 /// 旧模型时删不掉：核心下一次用新模型起 llama-server 前会补删（LocalConfig::remove_legacy_model）。
 void removeLegacyModel(const std::wstring &dir) {
@@ -418,7 +440,7 @@ LRESULT CALLBACK chartProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         DeleteObject(background);
     }
     HFONT font = CreateFontW(-px(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFontFamily);
     HGDIOBJ oldFont = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, colorRef(g_look.dim));
@@ -705,7 +727,7 @@ bool SettingsWindow::create(HINSTANCE instance) {
     }
     dpi_ = GetDpiForWindow(hwnd_);
     font_ = CreateFontW(-scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFontFamily);
     build();
     load();
     layout();
@@ -3017,6 +3039,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     INITCOMMONCONTROLSEX controls{sizeof controls, ICC_TAB_CLASSES | ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&controls);
+    loadSettingsFonts();
     SettingsWindow window;
     if (!window.create(instance)) {
         return 1;

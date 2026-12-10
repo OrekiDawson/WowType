@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto eol=lf
+
+# 保留上游授权文本的原始字节。
+assets/fonts/OFL-JetBrainsMono.txt -text whitespace=-blank-at-eol

@@ -95,7 +95,10 @@ struct CandidateLayout {
     private(set) var footer: (text: String, origin: NSPoint)?
 
     init(page: CandidatePage, fontSize: CGFloat) {
-        textFont = .systemFont(ofSize: fontSize)
+        let language = Locale.preferredLanguages.first?.lowercased() ?? ""
+        let traditional = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"].contains { language.hasPrefix($0) }
+        let fontName = traditional ? "MisansTCVF-Normal" : "MiSansVF-Normal"
+        textFont = NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
         labelFont = .monospacedDigitSystemFont(ofSize: (fontSize * 0.76).rounded(), weight: .regular)
         hasPrev = page.hasPrev
         hasNext = page.hasNext

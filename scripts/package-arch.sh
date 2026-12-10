@@ -5,6 +5,7 @@
 # 词库用 scripts/make-data.sh 的产物，默认 dist/data。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/prepare-gui-fonts.py
 
 VERSION=${1:?用法: package-arch.sh <版本> [输出目录]}
 # Arch 的 pkgver 不能有空白、冒号、斜杠或连字符；不要静默改写标签。
@@ -31,7 +32,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/source/dist/data"
 tar --exclude=target --exclude=build --exclude='build-*' --exclude='build_*' --exclude=settings-ui/src-tauri/gen -cf - \
   Cargo.toml Cargo.lock core voice voice-daemon sync platform-policy settings-ui/src-tauri \
-  fcitx5-addon icons themes settings README.md |
+  fcitx5-addon assets/fonts icons themes settings README.md |
   tar -xf - -C "$work/source"
 cp "$DATA"/{lexicon.tsv,english.txt,words.lm,LICENSE,SOURCE.txt} "$work/source/dist/data/"
 cp "$DATA"/{wubi86.tsv,WUBI-LICENSE,WUBI-SOURCE.txt,WUBI-AUTHORS} "$work/source/dist/data/"

@@ -8,6 +8,7 @@
 # 微信输入法的模型（nlrgpt2_nnlm.bin、wtlocal）、翻译模型不许带；nnlm.bin 是 WowType 自己训的，可以带。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/prepare-gui-fonts.py
 
 DATA=${1:?用法：windows/package.sh <数据目录> <wowtype.dll> [输出目录]}
 DLL=${2:?用法：windows/package.sh <数据目录> <wowtype.dll> [输出目录]}
@@ -26,6 +27,8 @@ name=WowType-$VERSION-windows-$ARCH
 pkg=$OUT/$name
 rm -rf "$pkg" "$OUT/$name.zip"
 mkdir -p "$pkg/data"
+cp -R assets/fonts "$pkg/fonts"
+python3 scripts/prepare-gui-fonts.py --verify-only --output "$pkg/fonts/private"
 cp "$DLL" "$pkg/wowtype.dll"
 if [[ -f "$SETTINGS" ]]; then cp "$SETTINGS" "$pkg/"; fi
 cp windows/install.ps1 "$pkg/"
@@ -57,7 +60,7 @@ WowType ${VERSION}（Windows ${ARCH}，开发中的第一阶段，没有在很�
 EOF
 
 # 安装包里只能有这些文件
-allowed='^(wowtype\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|MATERIAL-SYMBOLS-LICENSE\.txt|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
+allowed='^(wowtype\.dll|wowtype-settings\.exe|install\.ps1|README\.txt|fonts|fonts/(JetBrainsMono-Variable\.ttf|NotoSansCJK-Variable\.ttc|material-symbols-rounded\.woff2|OFL-JetBrainsMono\.txt|OFL-NotoSansCJK\.txt|LICENSE-MaterialSymbols\.txt|README\.md|SHA256SUMS)|fonts/private|fonts/private/(MiSans-Variable\.ttf|MiSans-TC-Variable\.ttf|MiSans-L3\.ttf|MiSans-LICENSE\.pdf)|data|data/(lexicon\.tsv|english\.txt|words\.lm|nnlm\.bin|s2t\.tsv|wubi86\.tsv|OPENCC-LICENSE|MATERIAL-SYMBOLS-LICENSE\.txt|DATA-LICENSE|DATA-SOURCE\.txt|DATA-VERSION|DATA-MANIFEST|DATA-WUBI-LICENSE|DATA-WUBI-AUTHORS|DATA-WUBI-SOURCE\.txt))$'
 bad=$(cd "$pkg" && find . -mindepth 1 | sed 's#^\./##' | grep -Ev "$allowed" || true)
 if [[ -n "$bad" ]]; then
   echo "安装包里有不该带的文件：" >&2

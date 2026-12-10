@@ -64,6 +64,10 @@ if (Test-Path $dll) {
 }
 Copy-Item -Force (Join-Path $source 'wowtype.dll') $dll
 Copy-Item -Force -Recurse (Join-Path $source 'data\*') (Join-Path $Target 'data')
+$fontSource = Join-Path $source 'fonts'
+if (Test-Path -LiteralPath $fontSource -PathType Container) {
+    Copy-Item -Force -Recurse -LiteralPath $fontSource -Destination $Target
+}
 foreach ($f in @('wowtype-settings.exe', 'install.ps1', 'LICENSE', 'README.txt')) {
     if (Test-Path (Join-Path $source $f)) { Copy-Item -Force (Join-Path $source $f) $Target }
 }

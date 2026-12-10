@@ -8,6 +8,7 @@
 # 安装包和打包机器上的 fcitx5 版本绑定，要在目标 Fedora 版本上（或同版本容器里）打。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 scripts/prepare-gui-fonts.py
 
 VERSION=${1:?用法: package-rpm.sh <版本> [输出目录]}
 # RPM 的 Version 不能有连字符、空白或斜杠；不要静默改写标签。
@@ -36,7 +37,7 @@ src="$work/source"
 mkdir -p "$src/dist/data" "$src/packaging"
 tar --exclude=target --exclude=build --exclude='build-*' --exclude='build_*' --exclude=settings-ui/src-tauri/gen -cf - \
   Cargo.toml Cargo.lock core voice voice-daemon sync platform-policy settings-ui/src-tauri \
-  fcitx5-addon icons themes settings README.md |
+  fcitx5-addon assets/fonts icons themes settings README.md |
   tar -xf - -C "$src"
 cp "$DATA"/{lexicon.tsv,english.txt,words.lm,LICENSE,SOURCE.txt} "$src/dist/data/"
 cp "$DATA"/{wubi86.tsv,WUBI-LICENSE,WUBI-SOURCE.txt,WUBI-AUTHORS} "$src/dist/data/"

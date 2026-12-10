@@ -168,6 +168,11 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/wowtype-addon.conf"
 )
 
 # 图标：输入法列表、托盘和设置界面都用 wowtype
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../assets/fonts/"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/wowtype/fonts"
+    PATTERN "tmp*" EXCLUDE
+)
+
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../icons/hicolor"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/icons"
     FILES_MATCHING PATTERN "*.png" PATTERN "*.svg"
