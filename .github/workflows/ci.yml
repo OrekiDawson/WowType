@@ -250,6 +250,9 @@ jobs:
         run: |
           if [ "${GITHUB_REF_TYPE}" = tag ]; then export WOWTYPE_VERSION=${GITHUB_REF_NAME#v}; fi
           windows/package.sh dist/data build/windows/Release/wowtype.dll dist/windows
+      - name: Windows 安装回滚
+        shell: pwsh
+        run: ./scripts/test-windows-install-rollback.ps1
       - name: 用安装脚本装一遍、建一个文本服务对象、再卸载
         shell: pwsh
         run: |
