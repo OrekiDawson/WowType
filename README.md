@@ -610,6 +610,8 @@ WowType 自己的日志在 `~/.local/state/wowtype/wowtype.log`（满 512 KB 换
 
 ## 参与开发
 
+共享改动在 Windows 与 Linux 分别构建和验证；平台专属改动在对应桌面验收。反馈或贡献时请注明系统、架构、版本以及实测的输入法行为。
+
 ```bash
 cargo test --workspace                     # Rust 测试（需要 libasound2-dev，语音守护进程还要 libx11-dev libxkbcommon-dev）
 ./scripts/abi-smoke.sh                     # C 接口冒烟测试
