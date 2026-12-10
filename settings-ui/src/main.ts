@@ -1063,6 +1063,7 @@ function generalPage() {
   <section class="card"><h2>${t("group.inputBehavior")}</h2>
     ${selectRow("InitialMode", "field.initialMode", "", [["Chinese","option.chinese"],["English","option.english"],["Last","option.lastUsed"]], settings.initialMode)}
     ${selectRow("WindowMode", "field.windowMode", "help.windowMode", [["Same","option.sameAsInput"],["Chinese","option.chinese"],["English","option.english"]], settings.windowMode)}
+  <p class="font-credit">${t("general.fontCredit")}</p>
   </section>`;
 }
 
