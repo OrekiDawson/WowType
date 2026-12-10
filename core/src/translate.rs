@@ -52,6 +52,7 @@ const HTTP_MARK: &str = "<<<WOWTYPE-HTTP ";
 
 /// 哔哩哔哩 Index-Translate 的免费公开接口（不用 API Key）。
 pub const BILIBILI_BASE_URL: &str = "https://index-translate.bilibili.com/v1";
+const TRANSLATE_OFFLINE: &str = "此操作系统强制离线，在线翻译不可用；当前本地模型服务使用网络回环接口";
 /// 哔哩哔哩接口的主机名：地址是它就按 Index-Translate 发请求。
 pub const BILIBILI_HOST: &str = "index-translate.bilibili.com";
 /// 模型框空着时用的模型（最快的那个）。
@@ -587,11 +588,25 @@ impl Translator {
 
     /// 开始翻译 source。正在译（或刚译完）同一句话就什么也不做；别的请求会被取消。
     pub fn start(&self, source: &str) {
+        self.start_with_policy(source, wowtype_platform_policy::NetworkPolicy::current());
+    }
+
+    fn start_with_policy(
+        &self,
+        source: &str,
+        policy: wowtype_platform_policy::NetworkPolicy,
+    ) {
+        if !policy.allows_network() {
+            // A local llama-server currently exposes HTTP on a loopback TCP
+            // listener, which is also disallowed by the offline policy.
+            self.local.shutdown();
+        }
         let mut inner = self.inner.lock().unwrap();
         let signature = inner.config.signature();
         if inner.job.source == source
             && inner.job.signature == signature
-            && matches!(inner.job.state, JobState::Running | JobState::Done)
+            && (inner.job.state == JobState::Done
+                || (policy.allows_network() && inner.job.state == JobState::Running))
         {
             return;
         }
@@ -615,6 +630,11 @@ impl Translator {
         if let Some(hit) = inner.cache.get(&cache_key) {
             inner.job.raw = hit.clone();
             inner.job.state = JobState::Done;
+            return;
+        }
+        if !policy.allows_network() {
+            inner.job.state = JobState::Error;
+            inner.job.error = TRANSLATE_OFFLINE.into();
             return;
         }
         if !inner.config.is_ready() {
@@ -751,6 +771,18 @@ fn run_job(
     source: String,
     cache_key: String,
 ) {
+    let network_allowed = wowtype_platform_policy::NetworkPolicy::current().allows_network();
+    {
+        let mut inner = shared.lock().unwrap();
+        if inner.job.id != id {
+            return;
+        }
+        if !network_allowed {
+            inner.job.state = JobState::Error;
+            inner.job.error = TRANSLATE_OFFLINE.into();
+            return;
+        }
+    }
     let key = request_key(&config);
     // 错误要显示在面板上、写进日志：有的服务会把收到的 Key 原样写进错误里，先抹掉
     let fail = |message: String| {
@@ -765,7 +797,7 @@ fn run_job(
     let mut command = Command::new("curl");
     // Windows 10 1803 起系统自带 curl.exe（System32），-K - 从标准输入读配置也认；起它时别弹黑框
     crate::platform::no_console_window(&mut command);
-    let spawned = command
+    command
         .args([
             "-sS",
             "-N",
@@ -780,26 +812,31 @@ fn run_job(
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(_) => return fail("翻译失败：需要系统安装 curl".to_string()),
-    };
+        .stderr(Stdio::piped());
     let request = curl_config(&config, &source, &key);
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(request.as_bytes());
+    // 读取凭据文件可能耗时。等请求准备好后，在启动 curl 前由后台线程再次检查策略。
+    if !wowtype_platform_policy::NetworkPolicy::current().allows_network() {
+        return fail(TRANSLATE_OFFLINE.into());
     }
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    {
+    let (stdin, stdout, stderr) = {
         let mut inner = shared.lock().unwrap();
         if inner.job.id != id {
-            let _ = child.kill();
-            let _ = child.wait();
             return;
         }
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => {
+                inner.job.state = JobState::Error;
+                inner.job.error = "翻译失败：需要系统安装 curl".into();
+                return;
+            }
+        };
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         inner.job.child = Some(child);
+        pipes
+    };
+    if let Some(mut stdin) = stdin {
+        let _ = stdin.write_all(request.as_bytes());
     }
 
     let mut status = 0u32;
@@ -927,6 +964,59 @@ fn run_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_policy_rejects_uncached_remote_translation_before_spawning_curl() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let translator = Translator::new();
+        translator.configure(config(&endpoint));
+        translator.start_with_policy(
+            "需要翻译",
+            wowtype_platform_policy::NetworkPolicy::OfflineRequired,
+        );
+        let snapshot = translator.poll();
+        assert_eq!(snapshot.state, JobState::Error);
+        assert!(snapshot.error.contains("强制离线"));
+        assert!(listener.accept().is_err(), "离线策略不应连接翻译端点");
+    }
+
+    #[test]
+    fn offline_policy_cancels_a_running_translation_of_the_same_text() {
+        use wowtype_platform_policy::NetworkPolicy;
+
+        if !have_curl() || !NetworkPolicy::current().allows_network() {
+            return;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let translator = Translator::new();
+        translator.configure(config(&endpoint));
+        let source = "正在翻译";
+        translator.start_with_policy(source, NetworkPolicy::Allowed);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut connection = loop {
+            match listener.accept() {
+                Ok((connection, _)) => break connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                    thread::sleep(Duration::from_millis(20)),
+                Err(error) => panic!("没有收到翻译请求：{error}"),
+            }
+        };
+        connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        translator.start_with_policy(source, NetworkPolicy::OfflineRequired);
+        let snapshot = translator.poll();
+        assert_eq!(snapshot.state, JobState::Error);
+        assert!(snapshot.error.contains("强制离线"));
+        let mut received = Vec::new();
+        if let Err(error) = connection.read_to_end(&mut received) {
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+        assert!(translator.inner.lock().unwrap().job.child.is_none());
+    }
 
     // 假的 llama-server 是 Python 脚本（带 #!），只在 Unix 上起得来
     #[cfg(unix)]

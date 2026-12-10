@@ -109,6 +109,7 @@ let text = messagesFor(locale);
 let settings: Settings;
 let defaults: Settings | undefined;
 let networkAllowed = false;
+let offlineReason: "system" | "user" | undefined;
 let pending = new Set<string>();
 let currentPage: SettingsPage = "general";
 const pageOffsets = new Map<SettingsPage, number>();
@@ -614,6 +615,11 @@ function renderStatus() {
 const networkSettingKeys = ["Translate", "TranslateTarget", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 const networkToggleKeys = ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 function isNetworkSetting(key: string) { return networkToggleKeys.includes(key); }
+
+function offlineNotice(systemMessage: string) {
+  return t(offlineReason === "system" ? systemMessage
+    : offlineReason === "user" ? "network.userOffline" : "network.policyUnavailable");
+}
 
 function resetValue(key: string) {
   if (key === "locale") return manualLanguage === DEFAULT_LANGUAGE ? undefined : DEFAULT_LANGUAGE;
@@ -1138,7 +1144,7 @@ function updatePage() {
   const checking = updateState.kind === "checking";
   const result = updateState.kind === "checked" ? updateState.result : undefined;
   const channel = result && t(result.prerelease ? "update.prerelease" : "update.stable");
-  const feedback = !networkAllowed ? t("update.offline")
+  const feedback = !networkAllowed ? offlineNotice("update.offline")
     : checking ? t("update.checking")
     : updateState.kind === "error" ? t("update.checkFailed")
     : result?.newer ? t("update.available").replace("{version}", result.latest).replace("{channel}", channel ?? "")
@@ -1254,7 +1260,7 @@ function translatePage() {
   const names = new Intl.DisplayNames([locale], { type: "language" });
   const languages: Array<[string, string]> = ["en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "th", "id", "ar"].map((code) => [code, names.of(code) ?? code]);
   return `<section class="card" aria-label="${t("page.translate.title")}">
-    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${t("network.offlineNotice")}</p>`}
+    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${offlineNotice("network.offlineNotice")}</p>`}
     ${switchRow("Translate", "switch.translate", settings.translate)}
     ${selectRow("TranslateTarget", "field.translateTarget", "help.translateTarget", languages, settings.translateTarget)}
     ${switchRow("TranslateFormal", "switch.translateFormal", settings.translateFormal)}
@@ -2175,10 +2181,13 @@ async function start() {
       invoke<Settings>("load_settings"),
       reloadCustomWords(),
       invoke<StatsReport>("load_stats"),
-      invoke<{ networkAllowed: boolean }>("network_policy"),
+      invoke<{ networkAllowed: boolean; offlineReason: "system" | "user" | null }>("network_policy"),
       invoke<Settings>("default_settings"),
     ]);
-    networkAllowed = policyResult.status === "fulfilled" && policyResult.value.networkAllowed;
+    if (policyResult.status === "fulfilled") {
+      networkAllowed = policyResult.value.networkAllowed;
+      offlineReason = policyResult.value.offlineReason ?? undefined;
+    }
     if (defaultsResult.status === "fulfilled") defaults = defaultsResult.value;
     if (settingsResult.status === "fulfilled") settings = settingsResult.value;
     else if (defaults) settings = structuredClone(defaults);

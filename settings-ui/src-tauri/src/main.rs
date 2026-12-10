@@ -22,7 +22,7 @@ static CUSTOM_WORDS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[serde(rename_all = "camelCase")]
 struct NetworkPolicyStatus {
     network_allowed: bool,
-    message: Option<&'static str>,
+    offline_reason: Option<&'static str>,
 }
 
 fn check_network_setting(
@@ -31,8 +31,8 @@ fn check_network_setting(
     policy: wowtype_platform_policy::NetworkPolicy,
 ) -> Result<(), String> {
     let network_setting = matches!(key, "Translate" | "TranslateFormal" | "TranslateOneShot" | "CheckUpdate" | "BetaUpdates");
-    if network_setting && value == "True" && !policy.allows_network() {
-        return Err(wowtype_platform_policy::OFFLINE_MODE_MESSAGE.into());
+    if network_setting && value == "True" {
+        policy.ensure_network().map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -1795,13 +1795,19 @@ mod tests {
 
     #[test]
     fn offline_policy_rejects_enabling_network_settings_but_preserves_disabling() {
-        let policy = wowtype_platform_policy::NetworkPolicy::OfflineRequired;
-        for key in ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"] {
-            assert!(check_network_setting(key, "True", policy).is_err(), "{key}");
-            assert!(check_network_setting(key, "False", policy).is_ok(), "{key}");
+        use wowtype_platform_policy::NetworkPolicy;
+        for policy in [NetworkPolicy::OfflineRequired, NetworkPolicy::UserOffline] {
+            for key in ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"] {
+                assert_eq!(
+                    check_network_setting(key, "True", policy).unwrap_err(),
+                    policy.offline_reason().unwrap(),
+                    "{key}",
+                );
+                assert!(check_network_setting(key, "False", policy).is_ok(), "{key}");
+            }
+            assert!(check_network_setting("TypingStats", "True", policy).is_ok());
+            assert!(check_network_setting("Voice", "True", policy).is_ok());
         }
-        assert!(check_network_setting("TypingStats", "True", policy).is_ok());
-        assert!(check_network_setting("Voice", "True", policy).is_ok());
     }
 
     #[test]
@@ -2233,11 +2239,15 @@ fn platform_name() -> &'static str {
 
 #[tauri::command]
 fn network_policy() -> NetworkPolicyStatus {
-    let policy = wowtype_platform_policy::NetworkPolicy::current();
+    use wowtype_platform_policy::NetworkPolicy;
+    let policy = NetworkPolicy::current();
     NetworkPolicyStatus {
         network_allowed: policy.allows_network(),
-        message: (!policy.allows_network())
-            .then_some(wowtype_platform_policy::OFFLINE_MODE_MESSAGE),
+        offline_reason: match policy {
+            NetworkPolicy::Allowed => None,
+            NetworkPolicy::OfflineRequired => Some("system"),
+            NetworkPolicy::UserOffline => Some("user"),
+        },
     }
 }
 

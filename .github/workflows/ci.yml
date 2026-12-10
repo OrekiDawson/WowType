@@ -2,7 +2,7 @@ name: CI
 
 # PR 和推送到 main、pre-release：验证安装器、更新器及各发行版构建，安装包保存在 Artifacts。
 # pre-release 是下一版的集成分支：功能 PR 先合进这里，攒够了再整体合进 main 发版。
-# 只改了文档（*.md、docs/、截图）的提交不跑。
+# 主干只改普通文档时不运行；所有 PR 都运行必需检查。
 # 推送 v* 标签（git tag v0.1.0 && git push origin v0.1.0）：总是跑，并把这些包发到 GitHub Release。
 # 其他分支想跑一次：Actions 页手动运行（workflow_dispatch）。
 
@@ -16,11 +16,6 @@ on:
       - ".gitignore"
       - "LICENSE*"
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - ".gitignore"
-      - "LICENSE*"
   workflow_dispatch:
 
 permissions:
@@ -576,7 +571,17 @@ jobs:
     steps:
       - name: 系统依赖
         run: |
-          apt-get update
+          set --
+          case '${{ matrix.distro }}' in
+            ubuntu*)
+              # 容器的软件包索引可能早于镜像站同步。只对索引禁用缓存，软件包下载仍可复用缓存。
+              printf '%s\n' \
+                'Acquire::Retries "2";' \
+                'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/90-wowtype-ci-index
+              set -- -o Acquire::http::No-Cache=true -o Acquire::https::No-Cache=true
+              ;;
+          esac
+          apt-get update "$@"
           apt-get install -y --no-install-recommends \
             build-essential pkg-config cmake extra-cmake-modules \
             libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev libasound2-dev \
@@ -617,6 +622,8 @@ jobs:
       - name: 打包
         run: WOWTYPE_DISTRO=${{ matrix.distro }} scripts/package-deb.sh engine "$VERSION" dist/pkg
       - name: 用一键安装脚本装上试一下
+        env:
+          WOWTYPE_APT_STRICT_UPDATE: ${{ startsWith(matrix.distro, 'ubuntu') && '1' || '0' }}
         run: |
           mkdir -p /tmp/inst && cp dist/pkg/wowtype_*.deb /tmp/inst/
           (cd /tmp/inst && sha256sum -- *.deb > SHA256SUMS)
@@ -636,6 +643,33 @@ jobs:
           wowtype-check --lexicon /usr/share/wowtype/lexicon.tsv --s2t /usr/share/wowtype/s2t.tsv
           # 跨设备复制粘贴的配对工具装上了、起得来
           wowtype-sync status --state /tmp/wowtype-sync-smoke.json | grep -q '"paired":false'
+          test ! -e /usr/share/wowtype/offline-required
+          wowtype-check --network-policy
+          if [[ '${{ matrix.distro }}' == deepin25 ]]; then
+            (
+              export XDG_CONFIG_HOME="$(mktemp -d)"
+              wowtype-check --set-offline-mode on
+              offline=0
+              mode="$(wowtype-check --network-policy)" || offline=$?
+              test "$offline" -eq 1
+              test "$mode" = user_offline
+              wowtype-check --set-offline-mode off
+              wowtype-check --network-policy
+              trap 'rm -f /etc/wowtype/offline-required' EXIT
+              install -Dm644 /dev/null /etc/wowtype/offline-required
+              offline=0
+              mode="$(wowtype-check --network-policy)" || offline=$?
+              test "$offline" -eq 1
+              test "$mode" = forced_offline
+              denied=0
+              wowtype-check --set-offline-mode off || denied=$?
+              test "$denied" -eq 1
+              denied=0
+              wowtype-sync ping --relay https://example.invalid >/tmp/wowtype-sync-offline.txt || denied=$?
+              test "$denied" -eq 1
+              grep -Fq '强制离线' /tmp/wowtype-sync-offline.txt
+            )
+          fi
           wowtype-show --lexicon /usr/share/wowtype/lexicon.tsv nihao | tee /tmp/show.txt
           grep -q '1\.你好' /tmp/show.txt
           # 设置界面：能 import GTK 4 / libadwaita，拼音整理逻辑正确

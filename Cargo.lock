@@ -4734,6 +4734,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "spake2",
+ "wowtype-platform-policy",
 ]
 
 [[package]]
@@ -4742,6 +4743,7 @@ version = "0.7.18"
 dependencies = [
  "anyhow",
  "cpal",
+ "wowtype-platform-policy",
 ]
 
 [[package]]

@@ -4,6 +4,11 @@
 // 这里不依赖 AppKit，Linux 上的按键测试也能编译。
 import Foundation
 import CWowtype
+#if canImport(Glibc)
+import Glibc
+#else
+import Darwin
+#endif
 
 public enum DevLog {
     public static let fileName = "devlog.jsonl"
@@ -59,12 +64,73 @@ public enum DevLog {
     /// 把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。
     @discardableResult
     public static func export(from path: String, to dest: String) throws -> Int {
+        func normalizedPath(_ path: String) -> String {
+            let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+            return url.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appendingPathComponent(url.lastPathComponent).path
+        }
+        let destination = normalizedPath(dest)
+        let invalidDestination = NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
+        let reserved = [path, path + ".1"]
+        #if canImport(Darwin)
+        let volume = URL(fileURLWithPath: destination).deletingLastPathComponent()
+        let caseSensitive = (try? volume.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+            .volumeSupportsCaseSensitiveNames) == true
+        #else
+        let caseSensitive = true
+        #endif
+        for file in reserved {
+            let source = normalizedPath(file)
+            let same = caseSensitive ? source == destination : source.caseInsensitiveCompare(destination) == .orderedSame
+            guard !same else {
+                throw invalidDestination
+            }
+        }
         var all = Data()
-        for file in files(path) {
+        var targetInfo = stat()
+        let targetExists = stat(dest, &targetInfo) == 0
+        for file in [path + ".1", path] {
+            var sourceInfo = stat()
+            if lstat(file, &sourceInfo) != 0 {
+                if errno == ENOENT { continue }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            if targetExists && stat(file, &sourceInfo) == 0
+                && sourceInfo.st_dev == targetInfo.st_dev && sourceInfo.st_ino == targetInfo.st_ino {
+                throw invalidDestination
+            }
             all.append(try Data(contentsOf: URL(fileURLWithPath: file)))
         }
-        try all.write(to: URL(fileURLWithPath: dest), options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest)
+        let directory = URL(fileURLWithPath: dest).deletingLastPathComponent()
+        var template = Array(directory.appendingPathComponent(".wowtype-devlog-XXXXXX").path.utf8CString)
+        try template.withUnsafeMutableBufferPointer { buffer in
+            guard let name = buffer.baseAddress else { throw invalidDestination }
+            let fd = mkstemp(name)
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            var needsClose = true
+            var published = false
+            defer { if !published { _ = unlink(name) } }
+            defer { if needsClose { _ = close(fd) } }
+            guard fchmod(fd, 0o600) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            #if canImport(Darwin)
+            // 写入前移除目标目录继承的 ACL，避免在共享目录公开明文。
+            guard let privateACL = acl_init(0) else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            defer { acl_free(UnsafeMutableRawPointer(privateACL)) }
+            guard acl_set_fd(fd, privateACL) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            #endif
+            try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: all)
+            needsClose = false
+            guard close(fd) == 0, dest.withCString({ rename(name, $0) }) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            published = true
+        }
         return all.reduce(0) { $1 == 0x0a ? $0 + 1 : $0 }
     }
 

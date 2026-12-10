@@ -8,6 +8,7 @@
   Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
 """
 
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -35,6 +36,63 @@ def key_label(key):
     return " + ".join(names.get(part.lower(), part.upper() if len(part) == 1 else part) for part in parts)
 
 
+FORCED_OFFLINE_NOTE = "当前系统强制离线，联网功能不可用"
+USER_OFFLINE_NOTE = "已开启离线模式，联网功能不可用"
+OFFLINE_NOTE = FORCED_OFFLINE_NOTE
+已确认强制离线 = threading.Event()
+
+
+def run_policy_tool(*args):
+    """只调用与设置窗口一起安装的自检工具。"""
+    directory = os.path.dirname(os.path.realpath(__file__))
+    deadline = time.monotonic() + 2
+    for tool in (os.path.join(directory, "wowtype-check"),
+                 os.path.join(directory, "..", "target", "release", "wowtype-check")):
+        if os.access(tool, os.X_OK):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = subprocess.run([tool, *args], stdin=subprocess.DEVNULL,
+                                        capture_output=True, encoding="utf-8", errors="replace",
+                                        timeout=remaining)
+                if result.returncode in (0, 1):
+                    return result
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return None
+
+
+def query_network_policy():
+    if 已确认强制离线.is_set():
+        return False, FORCED_OFFLINE_NOTE
+    result = run_policy_tool("--network-policy")
+    离线策略标识 = result.stdout.strip() if result is not None and result.returncode == 1 else ""
+    if 离线策略标识 == "forced_offline":
+        已确认强制离线.set()
+    if 已确认强制离线.is_set():
+        return False, FORCED_OFFLINE_NOTE
+    if result is None:
+        return False, "网络策略不可用，联网功能已暂停。请重新安装或更新 WowType"
+    if result.returncode == 0:
+        return True, ""
+    return False, USER_OFFLINE_NOTE if 离线策略标识 == "user_offline" else FORCED_OFFLINE_NOTE
+
+
+@lru_cache(maxsize=1)
+def network_allowed():
+    """用于初始界面。执行联网操作前重新查询。"""
+    global OFFLINE_NOTE
+    allowed, OFFLINE_NOTE = query_network_policy()
+    return allowed
+
+
+def require_network():
+    allowed, reason = query_network_policy()
+    if not allowed:
+        raise PermissionError(reason)
+
+
 def missing_gui_libraries(error):
     """PyGObject / GTK 4 / libadwaita 没装全（--no-install-recommends、手动删了包）：告诉用户缺什么、怎么装，
     不要静默退出（从应用菜单点「WowType 设置」会毫无反应）。有终端就打印；没有终端时用 zenity、kdialog、
@@ -49,7 +107,9 @@ def missing_gui_libraries(error):
         except OSError:
             continue
     words = ids.split()
-    if any(w in words for w in ("debian", "ubuntu", "deepin")):
+    if not network_allowed():
+        command = "请通过授权离线介质安装 PyGObject、GTK 4 和 libadwaita"
+    elif any(w in words for w in ("debian", "ubuntu", "deepin")):
         command = "sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1"
     elif any(w in words for w in ("fedora", "rhel")):
         command = "sudo dnf install python3-gobject gtk4 libadwaita gobject-introspection"
@@ -887,15 +947,29 @@ def clear_devlog(path=None):
 
 def export_devlog(dest, path=None):
     """把记录（旧的在前）合成一个文件存到 dest，只有自己能读。返回条数。"""
+    import tempfile
+
+    path = path or DEVLOG_FILE
     files = devlog_files(path)
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        os.chmod(dest, 0o600)
-        for name in files:
-            with open(name, "rb") as f:
-                shutil.copyfileobj(f, out)
-    with open(dest, "rb") as f:
-        return sum(chunk.count(b"\n") for chunk in iter(lambda: f.read(1 << 20), b""))
+    protected = {os.path.realpath(path), os.path.realpath(path + ".1")}
+    if os.path.realpath(dest) in protected:
+        raise OSError("导出目标不能是原始打字记录")
+    if os.path.exists(dest) and any(os.path.samefile(dest, name) for name in files):
+        raise OSError("导出目标不能是原始打字记录")
+    fd, temporary = tempfile.mkstemp(prefix=".wowtype-devlog-", dir=os.path.dirname(os.path.abspath(dest)))
+    try:
+        count = 0
+        with os.fdopen(fd, "wb") as out:
+            for name in files:
+                with open(name, "rb") as source:
+                    for chunk in iter(lambda: source.read(1 << 20), b""):
+                        out.write(chunk)
+                        count += chunk.count(b"\n")
+        os.replace(temporary, dest)
+        return count
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def devlog_size(n):
@@ -916,6 +990,13 @@ def devlog_self_test():
         assert devlog_files(path) == [path + ".1", path]
         count, size = devlog_summary(path)
         assert count == 3 and size == os.path.getsize(path) + os.path.getsize(path + ".1"), (count, size)
+        empty_path = os.path.join(tmp, "empty-devlog.jsonl")
+        for reserved in (empty_path, empty_path + ".1"):
+            try:
+                export_devlog(reserved, empty_path)
+                raise AssertionError("不能占用活动或轮转日志路径")
+            except OSError:
+                assert not os.path.exists(reserved)
         # 导出：旧的在前合成一个，只有自己能读
         dest = os.path.join(tmp, "out.jsonl")
         assert export_devlog(dest, path) == 3
@@ -923,6 +1004,20 @@ def devlog_self_test():
             texts = [json.loads(line).get("text") for line in f]
         assert texts == ["旧", "你好", "你好"], texts
         assert os.stat(dest).st_mode & 0o777 == 0o600
+        previous_export = open(dest, "rb").read()
+        from unittest import mock
+        real_open = open
+        def fail_reading_active_log(name, *args, **kwargs):
+            if os.fspath(name) == path:
+                raise PermissionError("simulated log read failure")
+            return real_open(name, *args, **kwargs)
+        try:
+            with mock.patch("builtins.open", side_effect=fail_reading_active_log):
+                export_devlog(dest, path)
+                raise AssertionError("读取源日志失败时导出应中止")
+        except PermissionError:
+            assert open(dest, "rb").read() == previous_export
+            assert not any(name.startswith(".wowtype-devlog-") for name in os.listdir(tmp))
         clear_devlog(path)
         assert devlog_files(path) == [] and devlog_summary(path) == (0, 0)
         assert export_devlog(dest, path) == 0 and os.path.getsize(dest) == 0
@@ -2707,7 +2802,8 @@ def collect_diagnostics():
     values, _extra = read_config()
     values["TranslateBaseUrl"] = mask_url(values["TranslateBaseUrl"])
     add(", ".join(f"{k}={v}" for k, v in values.items()))
-    add(f"互译 Key：{'已设置' if read_translate_key() else '没设置'}")
+    if query_network_policy()[0]:
+        add(f"互译 Key：{'已设置' if read_translate_key() else '没设置'}")
     add("")
 
     add("## 数据文件")
@@ -2804,25 +2900,6 @@ DATA_VERSION_FILE = "/usr/share/doc/wowtype/DATA-VERSION"
 CHECK_INTERVAL = 55 * 60
 
 
-def require_update_network():
-    tool = os.path.join(os.path.dirname(os.path.realpath(__file__)), "wowtype-sync")
-    try:
-        result = subprocess.run([tool, "network-policy"], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        raise PermissionError("无法确认系统联网策略") from None
-    if result.returncode != 0:
-        raise PermissionError("当前系统禁止使用 WowType 联网功能")
-
-
-def is_network_available():
-    try:
-        require_update_network()
-    except PermissionError:
-        return False
-    return True
-
-
 def settings_update_info(action):
     """设置中心查询，复用本机包识别、发布说明和安装计划。"""
     manager, _, _, _ = update_platform()
@@ -2830,7 +2907,7 @@ def settings_update_info(action):
     if action == "version":
         print(installed or "")
         return
-    require_update_network()
+    require_network()
     release = fetch_latest(action == "beta")
     newer = bool(installed and not development_build() and parse_version(release["version"]) > parse_version(installed))
     files, _ = plan_update(release) if newer else ([], "")
@@ -2978,6 +3055,7 @@ def install_commands(manager, paths):
 
 
 def http_open(url, timeout=30):
+    require_network()
     request = urllib.request.Request(url, headers={
         "User-Agent": f"WowType-Updater/{current_version()}",
         "Accept": "application/vnd.github+json" if "api.github.com" in url else "*/*",
@@ -3100,6 +3178,7 @@ def fetch_latest(beta=None):
     """GitHub 上最新的正式版；Beta 计划开着时是最新的版本（预发布也算）。beta 不给时按设置。
 
     先走网页（fetch_latest_web，不算接口次数）；网页那条路走不通时（GitHub 改了页面之类）再问接口。"""
+    require_network()
     if beta is None:
         beta = beta_updates()
     try:
@@ -3289,6 +3368,8 @@ def background_check():
 
     最多一小时查一次；有新版本就发一条桌面通知（同一版本只提醒一次），点开进设置的「更新」页。
     """
+    if not network_allowed():
+        return 0
     values, _ = read_config()
     if values.get("CheckUpdate") != "True":
         return 0
@@ -3296,7 +3377,7 @@ def background_check():
     if time.time() - state.get("checked", 0) < CHECK_INTERVAL:
         return 0
     try:
-        require_update_network()
+        require_network()
         release = fetch_latest(beta_updates(values))
     except Exception:  # 没网、被限流：下次再说
         return 0
@@ -3496,7 +3577,7 @@ def install_lexicon_cli(args):
     else:
         source = args[1] if len(args) > 1 else "wanxiang"
         if source == "wanxiang":
-            require_update_network()
+            require_network()
             release = fetch_latest()
             asset = find_lexicon_asset(release)
             if not asset:
@@ -3991,7 +4072,7 @@ def lexicon_self_test():
             pass
         assert remove_lexicon_pack(folder) > 0 and not os.path.exists(folder)
 
-        if is_network_available():
+        if network_allowed():
             # 从发布页下载：本机起一个假的 Release，按 SHA256SUMS 校验后装上
             from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
             name = "wowtype-data-wanxiang-2026.11.12.0.tar.gz"
@@ -4029,6 +4110,8 @@ def lexicon_self_test():
             finally:
                 UPDATE_DIR = saved_dir
                 server.shutdown()
+        else:
+            print("联网不可用：跳过词库联网自检")
     assert active_lexicon({"Lexicon": ""}) == ("rime-ice", "")
     assert active_lexicon({"Lexicon": "/nonexistent/lexicon.tsv"}) == ("rime-ice", "")
     print("lexicon self-test ok")
@@ -4237,8 +4320,11 @@ def download_model(dest, url=None, sha256=None, progress=None, cancelled=None, t
 
     progress(已下载, 总大小) 时不时调一下；cancelled() 返回 True 时停下（.part 留着下次续）。
     校验不过就删掉 .part 抛 ValueError；网络出错抛 OSError。"""
-    require_update_network()
+    require_network()
     url = url or LOCAL_MODEL_URL
+    source = urllib.parse.urlsplit(url)
+    if source.scheme != "file" or source.netloc not in ("", "localhost"):
+        require_network()
     sha256 = (sha256 or LOCAL_MODEL_SHA256).lower()
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     part = dest + ".part"
@@ -4381,7 +4467,7 @@ def llama_self_test():
         good = hashlib.sha256(open(archive, "rb").read()).hexdigest()
         url = "file://" + urllib.request.pathname2url(archive)
         fresh = os.path.join(tmp, "fresh")
-        if is_network_available():
+        if network_allowed():
             assert install_llama_server(root=fresh, asset=(url, 0, good)) == downloaded_llama_server(fresh)
             assert not os.path.exists(fresh + ".tar.gz")
             remove_llama_server(fresh)
@@ -5142,6 +5228,9 @@ class TranslateError(Exception):
 
 def api_request(url, key, body=None, timeout=20):
     """调一次 OpenAI 格式的接口，返回解析好的 JSON；出错抛 TranslateError（给人看的话，抹掉了 Key）。"""
+    allowed, reason = query_network_policy()
+    if not allowed:
+        raise TranslateError(reason)
     headers = {"User-Agent": f"WowType/{current_version()}", "Accept": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -5269,10 +5358,21 @@ def add_suffix(row, widget):
 
 
 def launch_uri(window, uri):
-    if hasattr(Gtk, "UriLauncher"):  # GTK 4.10
-        Gtk.UriLauncher.new(uri).launch(window, None, None)
-    else:
-        Gtk.show_uri(window, uri, Gdk.CURRENT_TIME)
+    def launch(allowed, reason):
+        if not window.get_visible():
+            return GLib.SOURCE_REMOVE
+        if not allowed:
+            window.toast(reason)
+        elif hasattr(Gtk, "UriLauncher"):  # GTK 4.10
+            Gtk.UriLauncher.new(uri).launch(window, None, None)
+        else:
+            Gtk.show_uri(window, uri, Gdk.CURRENT_TIME)
+        return GLib.SOURCE_REMOVE
+
+    def check():
+        GLib.idle_add(launch, *query_network_policy())
+
+    threading.Thread(target=check, daemon=True).start()
 
 
 def launch_file(window, path):
@@ -6186,6 +6286,43 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     # ---------------- 常规
 
+    def render_offline_mode(self):
+        allowed = network_allowed()
+        user_offline = OFFLINE_NOTE == USER_OFFLINE_NOTE
+        self.offline_row.set_active(not allowed)
+        self.offline_row.set_sensitive(allowed or user_offline)
+        self.offline_row.set_subtitle("暂停 WowType 的联网功能" if allowed else OFFLINE_NOTE)
+
+    def on_offline_mode_changed(self, row, _prop):
+        enabled = row.get_active()
+        row.set_sensitive(False)
+
+        def save():
+            result = run_policy_tool("--set-offline-mode", "on" if enabled else "off")
+            network_allowed.cache_clear()
+            network_allowed()
+            GLib.idle_add(self.finish_offline_mode_change, result)
+
+        threading.Thread(target=save, daemon=True).start()
+
+    def finish_offline_mode_change(self, result):
+        self.offline_row.handler_block(self.offline_handler)
+        try:
+            self.render_offline_mode()
+        finally:
+            self.offline_row.handler_unblock(self.offline_handler)
+        if result is not None and result.returncode == 0:
+            if network_allowed():
+                self.check_button.set_sensitive(True)
+                self.latest_row.set_title("检查更新")
+                self.latest_row.set_subtitle("")
+            else:
+                self.on_check_update()
+            self.toast("设置已保存。重新打开设置以刷新其他联网入口")
+        else:
+            self.toast("无法保存离线模式设置。请检查配置目录权限或系统离线策略")
+        return GLib.SOURCE_REMOVE
+
     def build_general(self):
         page = self.new_page()
 
@@ -6211,6 +6348,13 @@ class SettingsWindow(Adw.ApplicationWindow):
         status.add(self.qt_im_module_row)
         self.refresh_qt_im_module_hint()
         page.add(status)
+
+        network = Adw.PreferencesGroup(title="网络")
+        self.offline_row = SwitchRow(title="离线模式")
+        self.render_offline_mode()
+        self.offline_handler = self.offline_row.connect("notify::active", self.on_offline_mode_changed)
+        network.add(self.offline_row)
+        page.add(network)
 
         cands = Adw.PreferencesGroup(title="候选词")
         self.layout_row = Adw.ComboRow(title="排列方向",
@@ -6534,6 +6678,9 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     def start_lexicon_install(self, tarball=None):
         """下载（或者从 tarball 文件）装万象词库，装好后切过去。"""
+        if tarball is None and not network_allowed():
+            self.toast(OFFLINE_NOTE)
+            return
         if self.lexicon_busy:
             return
         self.lexicon_busy = True
@@ -6549,7 +6696,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             error = version = None
             try:
                 if tarball is None:
-                    require_update_network()
+                    require_network()
                     latest = release or fetch_latest()
                     asset = find_lexicon_asset(latest)
                     if not asset:
@@ -6833,6 +6980,9 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     def build_sync(self):
         group = Adw.PreferencesGroup(title="跨设备复制粘贴")
+        if not network_allowed():
+            group.add(Adw.ActionRow(title=OFFLINE_NOTE))
+            return group
         group.set_header_suffix(self.info_button(
             "一台电脑上复制的文字，在另一台装了 WowType 的电脑上直接粘贴：按 Ctrl + V，"
             "或者打 v 再按空格，在「剪贴板」里选。只传文字（最多 16 KB），不传图片和文件。\n\n"
@@ -7118,11 +7268,12 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     def open_url(self, url):
         try:
-            require_update_network()
+            require_network()
         except PermissionError as error:
             self.toast(str(error))
             return
         launch_uri(self, url)
+        return True  # Gtk.LinkButton 自己不再发起第二次打开。
 
     def on_export_log(self, *_args):
         dialog = FileDialog(title="导出日志", initial_name=default_log_name())
@@ -7405,7 +7556,14 @@ class SettingsWindow(Adw.ApplicationWindow):
                           max_width_chars=36, xalign=0)
         box.append(label)
         for title, url in links:
-            box.append(Gtk.LinkButton(uri=url, label=title, halign=Gtk.Align.START))
+            if network_allowed():
+                link = Gtk.LinkButton(uri=url, label=title, halign=Gtk.Align.START)
+                link.connect("activate-link", lambda button: self.open_url(button.get_uri()))
+                box.append(link)
+            else:
+                address = Gtk.Label(label=f"{title}\n{url}", selectable=True, wrap=True,
+                                    wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=36, xalign=0)
+                box.append(address)
         button = Gtk.MenuButton(icon_name="help-about-symbolic", valign=Gtk.Align.CENTER,
                                 tooltip_text="说明", popover=Gtk.Popover(child=box))
         button.add_css_class("flat")
@@ -7655,6 +7813,9 @@ class SettingsWindow(Adw.ApplicationWindow):
         if self.voice_cancel is not None:
             self.voice_cancel.set()
             return
+        if not network_allowed():
+            self.toast(OFFLINE_NOTE)
+            return
         cancel = threading.Event()
         self.voice_cancel = cancel
         self.voice_error = None
@@ -7779,7 +7940,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         service.add(self.url_row)
 
         self.key_entry = PasswordEntryRow(title="API Key（本机服务可以不填）")
-        self.key_entry.set_text(read_translate_key())
+        if network_allowed():
+            self.key_entry.set_text(read_translate_key())
         self.key_entry.connect("changed", self.on_key_changed)
         service.add(self.key_entry)
 
@@ -7816,6 +7978,9 @@ class SettingsWindow(Adw.ApplicationWindow):
     def make_test_row(self):
         row = Adw.ActionRow(title="测试连接", subtitle="发送「你好」以测试翻译服务。")
         button = Gtk.Button(label="测试", valign=Gtk.Align.CENTER)
+        if not network_allowed():
+            row.set_subtitle(OFFLINE_NOTE)
+            button.set_sensitive(False)
         button.connect("clicked", self.on_test_translate)
         row.add_suffix(button)
         return row, button
@@ -7993,7 +8158,10 @@ class SettingsWindow(Adw.ApplicationWindow):
             return
         if self.local_download_prompt is not None:
             return
-
+        if not network_allowed():
+            self.toast(OFFLINE_NOTE)
+            return
+        # 模型能用、只差 llama-server 时先把它补上；都齐了、还在用上一代模型，点的就是「升级」
         want_model, want_llama, size = self.local_missing()
         upgrade = not want_model and not want_llama and bool(legacy_model_path(self.values))
         if upgrade:
@@ -8136,6 +8304,9 @@ class SettingsWindow(Adw.ApplicationWindow):
         return not query or query in row.model_id.lower()
 
     def load_models(self):
+        if not network_allowed():
+            self.fill_models(None, OFFLINE_NOTE)
+            return
         base = self.url_row.get_text().strip()
         key = self.key_entry.get_text().strip()
         self.model_search.set_text("")
@@ -8287,6 +8458,9 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.translate_row.set_subtitle("单按 Shift：中 → 英 → 译 → 中")
 
     def on_test_translate(self, _button):
+        if not network_allowed():
+            self.toast(OFFLINE_NOTE)
+            return
         if self.translate_engine_selected() == 1:
             # 哔哩哔哩：不带 Key（test_translate 也会去掉）
             base, key = BILIBILI_URL, ""
@@ -8578,12 +8752,17 @@ class SettingsWindow(Adw.ApplicationWindow):
         if not self.check_button.get_sensitive():
             return
         self.check_button.set_sensitive(False)
+        if not network_allowed():
+            self.latest_row.set_title(OFFLINE_NOTE)
+            self.latest_row.set_subtitle("通过授权离线介质更新")
+            self.install_row.set_visible(False)
+            return
         self.latest_row.set_title("正在检查更新…")
         self.latest_row.set_subtitle("")
 
         def work():
             try:
-                require_update_network()
+                require_network()
                 release = fetch_latest(self.values.get("BetaUpdates") == "True")
                 files, reason = plan_update(release) if is_newer(release) else ([], "")
                 result = (release, files, reason, None)
@@ -8593,6 +8772,9 @@ class SettingsWindow(Adw.ApplicationWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def show_check_result(self, release, files, reason, error):
+        if not network_allowed():
+            self.on_check_update()
+            return GLib.SOURCE_REMOVE
         self.check_button.set_sensitive(True)
         self.release = release
         self.update_files = files
@@ -8650,7 +8832,7 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         def work():
             try:
-                require_update_network()
+                require_network()
                 paths = download_updates(release, files, progress)
             except Exception as e:  # noqa: BLE001
                 GLib.idle_add(self.install_failed, f"下载失败：{e}")
@@ -8668,13 +8850,21 @@ class SettingsWindow(Adw.ApplicationWindow):
             return GLib.SOURCE_REMOVE
 
         def launch(index):
+            def check():
+                GLib.idle_add(start, index, *query_network_policy())
+
+            threading.Thread(target=check, daemon=True).start()
+
+        def start(index, allowed, reason):
+            if not allowed:
+                return self.install_failed(reason)
             try:
                 proc = Gio.Subprocess.new(
                     commands[index],
                     Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
             except GLib.Error as e:
                 self.install_failed(f"启动安装失败：{e.message}")
-                return
+                return GLib.SOURCE_REMOVE
 
             def finished(proc, result):
                 try:
@@ -8703,6 +8893,7 @@ class SettingsWindow(Adw.ApplicationWindow):
                     tail = "\n".join((out or "").strip().splitlines()[-3:])
                     self.install_failed(f"安装失败：{tail or code}")
             proc.communicate_utf8_async(None, None, finished)
+            return GLib.SOURCE_REMOVE
 
         launch(0)
         return GLib.SOURCE_REMOVE
@@ -8855,6 +9046,7 @@ class SettingsApp(Adw.Application):
         super().__init__(application_id=APP_ID,
                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.page = None
+        self.policy_window = None
         self.add_main_option("page", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
                              "打开时显示的页面：general、input、emoji、voice、translate、words、stats、update", "页面")
 
@@ -8920,18 +9112,39 @@ class SettingsApp(Adw.Application):
 
     def do_command_line(self, command_line):
         options = command_line.get_options_dict().end().unpack()
-        self.page = options.get("page")
+        if "page" in options:
+            self.page = options["page"]
         self.activate()
         return 0
 
     def do_activate(self):
         Gtk.Window.set_default_icon_name("wowtype")
-        window = self.props.active_window
+        window = self.policy_window if self.policy_window in self.get_windows() else self.props.active_window
         if not window:
-            window = SettingsWindow(self, self.page)
-        elif self.page:
+            window = Adw.ApplicationWindow(application=self, title="WowType 设置",
+                                           default_width=520, default_height=300)
+            window.set_content(Adw.StatusPage(title="正在检查联网策略"))
+            self.policy_window = window
+            def 检查联网策略():
+                network_allowed()
+                GLib.idle_add(self.finish_policy_check, window)
+            threading.Thread(target=检查联网策略, daemon=True).start()
+        elif window is not self.policy_window and self.page:
             window.show_page(self.page)
+            self.page = None
         window.present()
+
+    def finish_policy_check(self, loading):
+        if loading not in self.get_windows():
+            if self.policy_window is loading:
+                self.policy_window = None
+            return GLib.SOURCE_REMOVE
+        window = SettingsWindow(self, self.page)
+        self.page = None
+        self.policy_window = None
+        window.present()
+        loading.close()
+        return GLib.SOURCE_REMOVE
 
 
 if __name__ == "__main__":
@@ -8993,9 +9206,11 @@ if __name__ == "__main__":
         assert font_with_size("Sans 10", 14) == "Sans 14"
         assert font_with_size("Noto Sans CJK SC Bold 12", 16) == "Noto Sans CJK SC Bold 16"
         assert font_with_size("", 13) == "Sans 13"
-        network_available = is_network_available()
+        network_available = network_allowed()
         if network_available:
             download_self_test()
+        else:
+            print("联网不可用：跳过下载联网自检")
         llama_self_test()
         translate_engine_self_test()
         config_write_self_test()
@@ -9138,6 +9353,8 @@ if __name__ == "__main__":
                 raise AssertionError("服务关了应该连不上")
             except TranslateError as e:
                 assert "连不上" in str(e) or "超时" in str(e), e
+        else:
+            print("联网不可用：跳过互译联网自检")
         print("self-test ok")
         sys.exit(0)
     sys.exit((SettingsApp() if gui_supported() else OldSystemApp()).run(sys.argv))
