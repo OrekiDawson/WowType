@@ -14,6 +14,8 @@
 - 商业信创与社区版运行策略已合入个人主干。主干 CI 验证 Deepin 23/25 候选包、输入按键、GTK 冒烟及社区默认联网。真实国产桌面与 Chromium 的原生 Wayland、XWayland 系统集成仍待独立验收。[主干 CI](https://github.com/OrekiDawson/WowType/actions/runs/48487732949)
 - 安装器的显式离线事务已在 Ubuntu WSL 通过 120 项回归。个人 Fork 的首次安装策略在隔离挂载与网络命名空间中另验商业 ID、社区默认策略、管理员标记、可写标记及包目标冲突。它仍在专属分支，等待通用安装变更成为交付基线。[上游安装](https://github.com/Gloridust/WowType/pull/348) · [个人安装策略](https://github.com/OrekiDawson/WowType/tree/codex/installer-commercial-offline)
 - 使用真实发行词库构建 Ubuntu 26.04 AMD64 DEB，从解包的 GTK 程序在隐藏系统 CJK 字体的 Xvfb 会话中验证内嵌 MiSans、繁简和生僻字、日文、韩文、Emoji 混排，以及社区默认联网状态。解包验收独立于真实桌面中的安装和输入法系统集成。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
+- 统一设置中心 `1c9b36b` 的前端生产构建通过。使用 WebKitGTK 2.52、Xvfb、模拟 Tauri IPC 和合成事件验证候选键、组字结束后的 229 兼容事件、刷新时保留输入及选区、自定义词表单和快捷键确认。GTK 设置 GUI 回归通过，覆盖 libadwaita 1.5 和 1.9 中从确认框取消模型下载。实际 IME 的组字、候选确认和取消仍待使用实体键盘验收。[设置中心 CI](https://github.com/OrekiDawson/WowType/actions/runs/48497807211)
+- Windows 11 AMD64 上的 MiSans 分支 `7f20701` 已构建 TSF DLL、设置程序、便携 ZIP 与 Inno 安装包，原生输入法测试程序通过。DirectWrite 候选渲染探针读到 MiSans，并检查 MiSans L3 生僻字和 Noto Sans CJK 日语、韩语回退。ZIP 内容与暂存文件及许可证一致，SHA-256 为 `a4e5add71bacafefdd4fcf2f325f3a6169a0a1115eeb106d275b03949de1ae7`。Inno 安装包 SHA-256 为 `04ca171f0444166953a4705775e6b406923cd37320575e5bc30d9495ebd7e55f`。未在宿主机安装，实际 TSF 输入、IME 切换及候选定位仍待验收。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
 
 ## 桌面验收路径
 
@@ -26,7 +28,7 @@
 ## 输入法与桌面协议兼容
 
 - Linux 的宿主生态覆盖 KDE Plasma、GNOME、Xfce、Cinnamon、LXQt、Deepin DDE 和 UKUI 的 GTK 与 Qt 应用。按实际会话及应用后端验证原生 Wayland、X11/XIM 与 XWayland，优先原生 Wayland；必要时提供应用级兼容路径。安装器与 WowType 不默认强制 X11，不擅改系统输入法、全局环境变量、浏览器参数或桌面会话。参考 [Fcitx 官方 Wayland 说明](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)。
-- Fcitx5 按现有 Linux 插件交付。IBus、Fcitx4 是各自独立的兼容目标，按实际已有接入、桌面配置及互操作范围验证。缺少对应接入时注明未支持或待适配，不能用 Fcitx5 包装为通过。Windows 使用原生 TSF，验证适用的 IMM32 客户端互操作以及与微软拼音、第三方输入法共存切换。macOS 使用 InputMethodKit，验证系统和第三方输入源、切换及作用域。Android 与 Web 界面若随既有路线交付，分别验证系统 IME、软键盘 Insets、输入区滚动，以及浏览器实际组合事件。
+- Fcitx5 按现有 Linux 插件交付。当前源码没有 WowType 的原生 IBus 或 Fcitx4 插件；两者的引擎适配与设置界面作为客户端使用宿主输入法的互操作分别记录。Windows 使用原生 TSF，验证适用的 IMM32 客户端互操作以及与微软拼音、第三方输入法共存切换。macOS 使用 InputMethodKit，验证系统和第三方输入源、切换及作用域。Android 与 Web 界面若随既有路线交付，分别验证系统 IME、软键盘 Insets、输入区滚动，以及浏览器实际组合事件。
 - Linux 正式代表矩阵至少包含 KDE Plasma 原生 Wayland、KDE Plasma X11、GNOME Wayland。记录 Fcitx5、IBus 及适用的 Fcitx4、GTK、Qt、WebKitGTK／Chromium 的版本和实际输入通道。另核对宿主支持的 XWayland 与 X11/XIM。Chromium 系浏览器和 Electron 的原生 Wayland、XWayland 分开验证，包含输入预编辑、候选定位、上屏和切换焦点。Windows 11 和 macOS 也按实际使用路径分别验收。
 - 输入交互至少覆盖拼音预编辑、Enter 确认、候选数字、空格、方向键、Esc、撤销、中英文与输入源切换、简体与繁体、Unicode、生僻字、Emoji、光标、选区和多行编辑。日语、韩语组字通过系统输入源或真实可用方式验证共存，按实际产品能力记录输入方案。验收包含密码框等实际敏感场景的现有能力门禁、高 DPI、分数缩放和跨显示器候选位置。
 - 真实桌面验收由操作者使用目标系统中的实际输入法、输入真实预编辑并选择候选。WSLg 可用于开发验证，直接注入文本、模拟按键、单测、无头窗口、容器和静态截图各自作为辅助证据。记录版本、提交、宿主、窗口协议、输入法、应用、DPI 及实测动作，不以其中任一种辅助证据标记完整输入通过。
