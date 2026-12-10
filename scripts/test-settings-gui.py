@@ -159,6 +159,24 @@ def run(app):
     for page in ("general", "input", "emoji", "voice", "translate", "words", "stats", "update"):
         step(f"打开「{page}」页", lambda p=page: win.show_page(p))
 
+    def offline_mode():
+        row = win.offline_row
+        if not row.get_sensitive():
+            check(row.get_active(), "强制离线开关应为开启状态")
+            check("离线" in row.get_subtitle() or "网络策略" in row.get_subtitle(),
+                  "没有说明联网限制原因")
+            return
+        win.show_page("general")
+        row.set_active(True)
+        check(pump_until(lambda: row.get_sensitive() and "已开启离线模式" in row.get_subtitle()),
+              "启用个人离线后界面状态没有更新")
+        check(ns["query_network_policy"]() == (False, "已开启离线模式，联网功能不可用"),
+              "个人离线没有持久化到共享策略")
+        row.set_active(False)
+        check(pump_until(lambda: row.get_sensitive() and not row.get_active()), "关闭个人离线没有生效")
+        check(ns["query_network_policy"]()[0], "未恢复默认网络策略")
+    step("共享离线策略与个人开关", offline_mode)
+
     def spin():
         win.page_row.set_value(7)
         check(win.page_row.get_value() == 7, "每页个数没变")

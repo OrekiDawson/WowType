@@ -29,11 +29,11 @@ functions = {
     "current_version", "development_build", "dpkg_version", "read_os_release", "update_platform",
     "package_version", "install_commands", "plan_update", "download_updates", "http_open",
     "release_info", "pick_release", "fetch_latest", "fetch_latest_api", "fetch_latest_web", "web_release",
-    "release_notes", "parse_version", "release_highlights", "require_network", "network_allowed", "query_network_policy",
+    "release_notes", "parse_version", "release_highlights", "require_network", "network_allowed", "query_network_policy", "run_policy_tool",
 }
 constants = {"VERSION", "HOMEPAGE", "INSTALL_GUIDE", "REPO", "ENGINE_PKG", "RELEASE_API", "RELEASES_API",
              "RELEASES_PAGE", "RELEASES_LATEST_PAGE", "RELEASES_ATOM", "RELEASES_DOWNLOAD", "APP_TAG",
-             "RELEASE_NOTES_FILE", "RELEASE_TAG_API", "OFFLINE_NOTE"}
+             "RELEASE_NOTES_FILE", "RELEASE_TAG_API", "OFFLINE_NOTE", "FORCED_OFFLINE_NOTE", "USER_OFFLINE_NOTE"}
 nodes = [node for node in tree.body if
          isinstance(node, ast.FunctionDef) and node.name in functions or
          isinstance(node, ast.Assign) and any(
@@ -66,10 +66,13 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(allowed)
             self.assertIn("网络策略不可用", reason)
         with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
-             patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+             patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="forced_offline\n")):
             allowed, reason = policy_check()
             self.assertFalse(allowed)
             self.assertIn("强制离线", reason)
+        with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
+             patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="user_offline\n")):
+            self.assertEqual(policy_check(), (False, "已开启离线模式，联网功能不可用"))
 
     def test_policy_query_shares_timeout_across_candidates(self):
         with patch.object(os, "access", return_value=True), \

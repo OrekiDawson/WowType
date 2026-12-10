@@ -18,7 +18,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use wowtype_platform_policy::{NetworkPolicy, OFFLINE_MODE_MESSAGE};
+use wowtype_platform_policy::NetworkPolicy;
+#[cfg(test)]
+use wowtype_platform_policy::OFFLINE_MODE_MESSAGE;
 
 use crate::crypto::{envelope_sender, DeviceId, GroupKeys, NONCE_LEN};
 use crate::lan::{self, Peers};
@@ -368,7 +370,7 @@ fn manage(
             inner.last_observed = None;
             inner.pending.clear();
             inner.status = Status {
-                error: Some(OFFLINE_MODE_MESSAGE.to_string()),
+                error: seen_policy.offline_reason().map(str::to_owned),
                 ..Status::default()
             };
         }

@@ -29,9 +29,11 @@ dbus-send --session --dest=org.fcitx.Fcitx5 /controller \
 
 手动改 `wowtype.conf` 也一样。（重启 fcitx5 也行，但 Chrome 这类程序要跟着重开，见[第 3 步](#第-3-步把-wowtype-加进输入法列表)。）
 
-## 国产 Linux 发行版的离线模式
+## Linux 离线模式
 
-在 WowType 识别到统信 UOS、银河麒麟、deepin、openKylin 或 Ubuntu Kylin 时，远程翻译、跨设备剪贴板、在线更新和下载功能不可用。通过 HTTP 运行的本地翻译模型也会停用。输入、个人词库、本地剪贴板和已安装的离线语音模型仍可使用。设置窗口中的来源地址可以查看和复制。
+在统信 UOS、银河麒麟等已确认的商业信创发行版上，WowType 强制离线。deepin、openKylin、openEuler、Anolis OS 和 Ubuntu Kylin 社区版默认保留联网功能，也可以在「常规 → 网络」中开启「离线模式」。管理员可对任何发行版部署强制离线标记。设置窗口会显示当前原因。
+
+离线时会暂停远程翻译、跨设备剪贴板、在线更新及下载，依赖 HTTP 的本地翻译服务也会暂停。本地输入、个人词库、剪贴板和已安装的离线语音模型仍可使用。资料来源地址可查看和复制。
 
 ## 互译
 

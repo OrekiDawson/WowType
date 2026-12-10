@@ -4,7 +4,7 @@
 //! wowtype-check [--lexicon path] [--lm tsv] [--arpa file] [--s2t tsv] [--user-dict tsv]
 //! wowtype-check --nnlm <文件>   只试着解析字级神经语言模型：读得出来打印字表大小、退出码 0，否则 1
 //!                               （设置界面导入微信输入法的模型前用它，不看版本号）
-//! wowtype-check --network-policy   只检查系统联网策略，0 允许，1 强制离线
+//! wowtype-check --network-policy   只检查系统联网策略，0 允许，1 离线
 //! ```
 //!
 //! 默认读与插件相同的环境变量（WOWTYPE_LEXICON / WOWTYPE_LM / WOWTYPE_S2T / WOWTYPE_USER_DICT），
@@ -54,7 +54,30 @@ fn env_or(name: &str, default: &str) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--network-policy") {
-        std::process::exit(i32::from(!wowtype_platform_policy::NetworkPolicy::current().allows_network()));
+        use wowtype_platform_policy::NetworkPolicy;
+        let policy = NetworkPolicy::current();
+        match policy {
+            NetworkPolicy::Allowed => (),
+            NetworkPolicy::OfflineRequired => println!("forced_offline"),
+            NetworkPolicy::UserOffline => println!("user_offline"),
+        }
+        std::process::exit(i32::from(!policy.allows_network()));
+    }
+    #[cfg(target_os = "linux")]
+    if args.get(1).map(String::as_str) == Some("--set-offline-mode") {
+        let enabled = match args.get(2).map(String::as_str) {
+            Some("on") => true,
+            Some("off") => false,
+            _ => {
+                eprintln!("用法：wowtype-check --set-offline-mode on|off");
+                std::process::exit(2);
+            }
+        };
+        if let Err(error) = wowtype_platform_policy::set_user_offline(enabled) {
+            eprintln!("无法更改离线模式：{error}");
+            std::process::exit(1);
+        }
+        return;
     }
     let mut lexicon = env_or("WOWTYPE_LEXICON", "/usr/share/wowtype/lexicon.tsv");
     let default_lm = if Path::new("/usr/share/wowtype/words.lm").exists() {
@@ -97,6 +120,8 @@ fn main() {
             "-h" | "--help" => {
                 println!("wowtype-check [--lexicon path] [--lm tsv] [--arpa file] [--s2t tsv] [--user-dict tsv]");
                 println!("wowtype-check --network-policy");
+                #[cfg(target_os = "linux")]
+                println!("wowtype-check --set-offline-mode on|off");
                 return;
             }
             other => {
