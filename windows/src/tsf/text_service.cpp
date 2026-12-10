@@ -1257,6 +1257,10 @@ void TextService::updateFloatingStatusBar() {
     }
     const bool dark = look::dark(config.value("SettingsTheme"), CandidateWindow::systemDarkMode());
     const uint32_t accent = look::textColor(look::accent(config.value("SettingsAccent")), dark);
+    const bool traditionalUi = usesTraditionalChineseUi();
+    const auto label = [traditionalUi](const wchar_t *simplified, const wchar_t *traditional) {
+        return traditionalUi ? traditional : simplified;
+    };
     if (!statusBar_) {
         statusBar_ = std::make_unique<FloatingStatusBar>();
         statusBar_->invoke = [this](UINT id) { menuCommand(id); };
@@ -1267,27 +1271,30 @@ void TextService::updateFloatingStatusBar() {
         };
     }
     std::vector<FloatingStatusBar::Action> actions{
-        {FloatingStatusBar::brandButton, L"菜单", L"WowType 菜单"},
-        {kStatusInputMode, modeLabel(), L"切换中英文 · " + modeLabel()},
-        {kStatusOutputScript, config.flag("Traditional") ? L"繁" : L"简",
-         config.flag("Traditional") ? L"切换至简体中文" : L"切换至繁体中文"},
-        {kStatusPunctuation, config.halfwidthPunct() ? L"半角" : L"全角",
-         config.halfwidthPunct() ? L"切换至全角标点" : L"切换至半角标点"},
+        {FloatingStatusBar::brandButton, label(L"菜单", L"選單"), label(L"WowType 菜单", L"WowType 選單")},
+        {kStatusInputMode, modeLabel(), label(L"切换中英文 · ", L"切換中英文 · ") + modeLabel()},
+        {kStatusOutputScript, config.flag("Traditional") ? L"繁" : label(L"简", L"簡"),
+         config.flag("Traditional") ? label(L"切换至简体中文", L"切換至簡體中文")
+                                    : label(L"切换至繁体中文", L"切換至繁體中文")},
+        {kStatusPunctuation, config.halfwidthPunct() ? label(L"半角", L"半形") : label(L"全角", L"全形"),
+         config.halfwidthPunct() ? label(L"切换至全角标点", L"切換至全形標點")
+                                 : label(L"切换至半角标点", L"切換至半形標點")},
     };
     // Google 官方 Material Symbols Rounded，本地子集（见 windows/res）。
     if (config.flag("StatusBarVoice") && EngineHost::instance().voice().available()) {
-        actions.push_back({kStatusVoice, L"语音", L"语音输入", L'\ue31d'});
+        actions.push_back({kStatusVoice, label(L"语音", L"語音"), label(L"语音输入", L"語音輸入"), L'\ue31d'});
     }
     if (config.flag("StatusBarEmoji")) {
-        actions.push_back({kStatusEmoji, L"表情", L"打开表情面板", L'\uea22'});
+        actions.push_back({kStatusEmoji, L"表情", label(L"打开表情面板", L"開啟表情面板"), L'\uea22'});
     }
     if (config.flag("StatusBarClipboard") && config.flag("ClipboardHistory")) {
-        actions.push_back({kStatusClipboard, L"剪贴板", L"打开剪贴板历史", L'\ue14f'});
+        actions.push_back({kStatusClipboard, label(L"剪贴板", L"剪貼簿"),
+                           label(L"打开剪贴板历史", L"開啟剪貼簿記錄"), L'\ue14f'});
     }
     if (config.flag("StatusBarTranslate") && composer_->translateAvailable()) {
-        actions.push_back({kStatusTranslate, L"互译", L"切换互译模式", L'\ue8e2'});
+        actions.push_back({kStatusTranslate, label(L"互译", L"互譯"), label(L"切换互译模式", L"切換互譯模式"), L'\ue8e2'});
     }
-    actions.push_back({kMenuSettings, L"设置", L"打开设置中心", L'\ue8b8'});
+    actions.push_back({kMenuSettings, label(L"设置", L"設定"), label(L"打开设置中心", L"開啟設定中心"), L'\ue8b8'});
     statusBar_->update(lastWindow_, actions, config.flag("StatusBarCompact"), config.flag("StatusBarHideFullscreen"),
                        dark, RGB((accent >> 16) & 0xff, (accent >> 8) & 0xff, accent & 0xff));
 }
@@ -1380,7 +1387,7 @@ std::wstring TextService::modeLabel() {
     }
     switch (composer_->mode()) {
     case Composer::Mode::English: return L"英";
-    case Composer::Mode::Translate: return L"译";
+    case Composer::Mode::Translate: return usesTraditionalChineseUi() ? L"譯" : L"译";
     default: return L"中";
     }
 }
