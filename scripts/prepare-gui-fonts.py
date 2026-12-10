@@ -76,15 +76,28 @@ def prepare(cache, output, offline):
             file.replace(output / file.name)
 
 
+def verify(directory):
+    for _, _, _, name, expected in FONTS:
+        if not matches(directory / name, expected):
+            raise ValueError(f"发行资源缺少校验通过的 {name}")
+    if not matches(directory / "MiSans-LICENSE.pdf", LICENSE):
+        raise ValueError("发行资源缺少校验通过的 MiSans 许可")
+
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true", default=os.getenv("WOWTYPE_FONT_OFFLINE") == "1")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.getenv(
         "WOWTYPE_FONT_CACHE", Path.home() / ".cache" / "wowtype" / "font-downloads")))
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "assets/fonts/private")
+    parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     try:
-        prepare(args.cache_dir, args.output, args.offline)
+        if args.verify_only:
+            verify(args.output)
+        else:
+            prepare(args.cache_dir, args.output, args.offline)
     except (OSError, ValueError) as error:
         parser.exit(1, f"无法准备 MiSans 字体：{error}\n")
 

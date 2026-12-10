@@ -28,6 +28,7 @@ pkg=$OUT/$name
 rm -rf "$pkg" "$OUT/$name.zip"
 mkdir -p "$pkg/data"
 cp -R assets/fonts "$pkg/fonts"
+python3 scripts/prepare-gui-fonts.py --verify-only --output "$pkg/fonts/private"
 cp "$DLL" "$pkg/wowtype.dll"
 if [[ -f "$SETTINGS" ]]; then cp "$SETTINGS" "$pkg/"; fi
 cp windows/install.ps1 "$pkg/"

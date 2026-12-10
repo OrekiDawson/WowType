@@ -55,6 +55,7 @@ printf 'APPL????' > "$app/Contents/PkgInfo"
 
 res="$app/Contents/Resources"
 cp -R assets/fonts "$res/fonts"
+python3 scripts/prepare-gui-fonts.py --verify-only --output "$res/fonts/private"
 # 图标是单色模板图（黑色 + 透明的矢量 PDF，icons/macos/make-icons.swift 生成）：系统按菜单栏深浅色上色。
 # menu.pdf 16pt，菜单栏和输入法菜单用；caret@2x.pdf 是切换输入法时光标旁提示气泡里的字形。
 cp icons/macos/menu.pdf icons/macos/caret@2x.pdf "$res/"

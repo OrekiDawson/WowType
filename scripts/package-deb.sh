@@ -149,6 +149,7 @@ engine)
     -DWOWTYPE_VERSION="$version" >/dev/null
   cmake --build "$work/build" -j"$(nproc)"
   DESTDIR="$stage" cmake --install "$work/build" >/dev/null
+  python3 scripts/prepare-gui-fonts.py --verify-only --output "$stage/usr/share/wowtype/fonts/private"
   rm -rf "$stage/usr/include"          # 头文件只给开发用
   for bin in wowtype-check wowtype-show wowtype-sync; do
     install -Dm755 "target/release/$bin" "$stage/usr/bin/$bin"
