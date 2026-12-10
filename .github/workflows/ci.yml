@@ -104,6 +104,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: 核心测试
         run: cargo test -p wowtype-core --locked
+      - name: Git 同步测试
+        run: |
+          git --version
+          cargo test -p wowtype-config-sync --locked
+          # 使用独立的本地 Git 进程，串行验证。
+          cargo test -p wowtype-config-sync --locked -- --ignored --test-threads=1
       - name: 编核心静态库（带语音，静态 C 运行库）
         env:
           RUSTFLAGS: -C target-feature=+crt-static
