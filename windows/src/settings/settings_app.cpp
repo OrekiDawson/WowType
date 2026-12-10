@@ -38,6 +38,7 @@
 #include "config.h"
 #include "custom_words.h"
 #include "devlog_export.h"
+#include "gui_font.h"
 #include "json.h"
 #include "look.h"
 #include "stats_view.h"
@@ -324,23 +325,15 @@ std::wstring installDir() {
     return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
 }
 
-const wchar_t *settingsFontFamily = L"Microsoft YaHei UI";
+PrivateGuiFont settingsFont;
 
 void loadSettingsFonts() {
     const auto directory = installDir();
     if (directory.empty()) {
         return;
     }
+    settingsFont.load(directory);
     const auto prefix = directory + L"\\fonts\\";
-    const auto language = GetUserDefaultUILanguage();
-    const auto variant = SUBLANGID(language);
-    const bool traditional = PRIMARYLANGID(language) == LANG_CHINESE &&
-        (variant == SUBLANG_CHINESE_TRADITIONAL || variant == SUBLANG_CHINESE_HONGKONG ||
-         variant == SUBLANG_CHINESE_MACAU);
-    const wchar_t *file = traditional ? L"private\\MiSans-TC-Variable.ttf" : L"private\\MiSans-Variable.ttf";
-    if (AddFontResourceExW((prefix + file).c_str(), FR_PRIVATE, nullptr)) {
-        settingsFontFamily = traditional ? L"Misans TC VF" : L"MiSans VF";
-    }
     for (const auto *fallback : {L"private\\MiSans-L3.ttf", L"NotoSansCJK-Variable.ttc"}) {
         AddFontResourceExW((prefix + fallback).c_str(), FR_PRIVATE, nullptr);
     }
@@ -440,7 +433,7 @@ LRESULT CALLBACK chartProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         DeleteObject(background);
     }
     HFONT font = CreateFontW(-px(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFontFamily);
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFont.family());
     HGDIOBJ oldFont = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, colorRef(g_look.dim));
@@ -727,7 +720,7 @@ bool SettingsWindow::create(HINSTANCE instance) {
     }
     dpi_ = GetDpiForWindow(hwnd_);
     font_ = CreateFontW(-scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFontFamily);
+                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, settingsFont.family());
     build();
     load();
     layout();

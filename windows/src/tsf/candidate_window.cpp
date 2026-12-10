@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "globals.h"
+#include "../common/gui_font.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -158,11 +159,7 @@ bool CandidateWindow::ensureResources() {
         smallFormat_.Reset();
         formatSize_ = fontSize_;
         const float size = static_cast<float>(fontSize_);
-        const auto language = GetUserDefaultUILanguage();
-        const auto variant = SUBLANGID(language);
-        const bool traditional = PRIMARYLANGID(language) == LANG_CHINESE &&
-            (variant == SUBLANG_CHINESE_TRADITIONAL || variant == SUBLANG_CHINESE_HONGKONG ||
-             variant == SUBLANG_CHINESE_MACAU);
+        const bool traditional = usesTraditionalChineseUi();
         const wchar_t *const locale = traditional ? L"zh-tw" : L"zh-cn";
         const wchar_t *const family = traditional ? L"Misans TC VF" : L"MiSans VF";
         const auto createFormat = [&](float pointSize, ComPtr<IDWriteTextFormat> &format) {

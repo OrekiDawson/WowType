@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "../common/gui_font.h"
+
 namespace wowtype::tsf {
 
 class FloatingStatusBar {
@@ -51,6 +53,7 @@ private:
     HWND target_ = nullptr;
     HMONITOR targetMonitor_ = nullptr;
     HWND tooltip_ = nullptr;
+    PrivateGuiFont textFont_;
     HFONT font_ = nullptr;
     HFONT symbolFont_ = nullptr;
     HANDLE symbolResource_ = nullptr;

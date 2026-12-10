@@ -107,6 +107,7 @@ bool FloatingStatusBar::create(HWND target) {
     if (!hwnd_) {
         return false;
     }
+    textFont_.load(moduleDir());
     const int corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd_, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof corner);
     logo_ = LoadIconW(windowClass.hInstance, MAKEINTRESOURCEW(101));
@@ -233,7 +234,7 @@ void FloatingStatusBar::layout(UINT dpi) {
     dpi_ = dpi ? dpi : USER_DEFAULT_SCREEN_DPI;
     HFONT updated = CreateFontW(-MulDiv(14, dpi_, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                DEFAULT_PITCH, L"Microsoft YaHei UI");
+                                DEFAULT_PITCH, textFont_.family());
     if (updated) {
         if (font_) {
             DeleteObject(font_);
