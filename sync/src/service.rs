@@ -279,7 +279,6 @@ struct Run {
     stop: Arc<AtomicBool>,
     relay_cancel: Arc<Canceller>,
     send_cancel: Arc<Canceller>,
-    lan_start_deferred: bool,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -351,9 +350,7 @@ fn manage(
         } else {
             None
         };
-        let restart_lan = policy.allows_network()
-            && run.as_ref().is_some_and(|run| run.lan_start_deferred);
-        if !changed && policy == seen_policy && current_stamp == seen_stamp && !restart_lan {
+        if !changed && policy == seen_policy && current_stamp == seen_stamp {
             continue;
         }
         if let Some(run) = run.take() {
@@ -449,29 +446,26 @@ fn start(
             threads.push(handle);
         }
     };
-    let lan_start_deferred = config.lan && !context.network_allowed();
-    if config.lan && !lan_start_deferred {
-        match lan::bind_tcp(config.lan_port) {
-            Ok(listener) => {
-                let port = listener.local_addr().map_or(0, |a| a.port());
-                context.shared.inner.lock().unwrap().status.lan_port = port;
-                let ctx = Arc::clone(&context);
-                spawn(
-                    "wowtype-sync-lan-in",
-                    Box::new(move || accept_loop(&ctx, listener)),
-                );
-                let ctx = Arc::clone(&context);
-                let interval = config.beacon_interval;
-                let udp_port = config.lan_port;
-                let mut targets = lan::broadcast_targets(config.lan_port);
-                targets.extend(config.extra_targets.iter().copied());
-                spawn(
-                    "wowtype-sync-lan-find",
-                    Box::new(move || beacon_loop(&ctx, udp_port, port, interval, targets)),
-                );
-            }
-            Err(e) => context.lan_error(format!("局域网收信的端口打不开：{e}")),
-        }
+    if config.lan {
+        let udp_port = config.lan_port;
+        let interval = config.beacon_interval;
+        let mut targets = lan::broadcast_targets(udp_port);
+        targets.extend(config.extra_targets.iter().copied());
+        let (publish_port, wait_for_port) = channel();
+        let ctx = Arc::clone(&context);
+        spawn(
+            "wowtype-sync-lan-in",
+            Box::new(move || start_lan_listener(&ctx, udp_port, publish_port)),
+        );
+        let ctx = Arc::clone(&context);
+        spawn(
+            "wowtype-sync-lan-find",
+            Box::new(move || {
+                if let Ok(port) = wait_for_port.recv() {
+                    beacon_loop(&ctx, udp_port, port, interval, targets);
+                }
+            }),
+        );
     }
     if let Some(relay) = relay.clone() {
         let ctx = Arc::clone(&context);
@@ -493,7 +487,6 @@ fn start(
         stop,
         relay_cancel,
         send_cancel,
-        lan_start_deferred,
         threads,
     })
 }
@@ -686,6 +679,26 @@ fn beacon_loop(
                 }
             }
         }
+    }
+}
+
+fn start_lan_listener(ctx: &Arc<Context>, preferred_port: u16, publish_port: Sender<u16>) {
+    // 策略短暂拒绝时只等待局域网绑定，避免重置正在运行的中转接收游标。
+    while !ctx.stopped() {
+        if !ctx.network_allowed() {
+            nap(ctx, TICK, false);
+            continue;
+        }
+        match lan::bind_tcp(preferred_port) {
+            Ok(listener) => {
+                let port = listener.local_addr().map_or(0, |address| address.port());
+                ctx.shared.inner.lock().unwrap().status.lan_port = port;
+                let _ = publish_port.send(port);
+                accept_loop(ctx, listener);
+            }
+            Err(error) => ctx.lan_error(format!("局域网收信的端口打不开：{error}")),
+        }
+        return;
     }
 }
 
@@ -907,33 +920,47 @@ mod tests {
     }
 
     #[test]
-    fn transient_offline_at_lan_bind_is_retried() {
-        // 每次配置先由管理线程读两次策略，之后依次检查 TCP 和 UDP 绑定。
-        for (name, refuse_check) in [("tcp-bind", 2), ("udp-bind", 3)] {
+    fn lan_bind_recovers_without_discarding_received_clipboard() {
+        for (name, lan_thread) in [
+            ("tcp-bind", "wowtype-sync-lan-in"),
+            ("udp-bind", "wowtype-sync-lan-find"),
+        ] {
             let dir = Dir::new(name);
             let mut config = device(&dir, name, [6; 32]);
             let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             receiver.set_nonblocking(true).unwrap();
             config.extra_targets = vec![receiver.local_addr().unwrap()];
-            let checks = AtomicUsize::new(0);
+            let 允许绑定 = Arc::new(AtomicBool::new(false));
+            let 检测到离线 = Arc::new(AtomicBool::new(false));
+            let policy_allows_bind = Arc::clone(&允许绑定);
+            let detected_offline = Arc::clone(&检测到离线);
             let service = Service::with_policy(move || {
-                if checks.fetch_add(1, Ordering::SeqCst) == refuse_check {
+                if thread::current().name() == Some(lan_thread)
+                    && !policy_allows_bind.load(Ordering::SeqCst)
+                {
+                    detected_offline.store(true, Ordering::SeqCst);
                     NetworkPolicy::OfflineRequired
                 } else {
                     NetworkPolicy::Allowed
                 }
             });
             service.configure(config);
+            wait_for(|| 检测到离线.load(Ordering::SeqCst).then_some(()))
+                .expect("应在绑定前检测到短暂离线");
+            let received = Received {
+                text: "等待交付的剪贴板内容".into(),
+                from: "中转设备".into(),
+            };
+            service.shared.inner.lock().unwrap().pending.push_back(received.clone());
 
-            let port = wait_for(|| {
-                let port = service.status().lan_port;
-                (port != 0).then_some(port)
-            })
-            .expect("短暂离线后 TCP 监听应恢复");
+            允许绑定.store(true, Ordering::SeqCst);
             let mut packet = [0; 256];
             wait_for(|| receiver.recv_from(&mut packet).ok())
-                .expect("短暂离线后应收到 UDP 发现广播");
+                .expect("策略恢复后应收到 UDP 发现广播");
+            let port = service.status().lan_port;
+            assert_ne!(port, 0);
             assert!(std::net::TcpStream::connect(local(port)).is_ok());
+            assert_eq!(service.poll(), Some(received));
             service.shutdown();
         }
     }
