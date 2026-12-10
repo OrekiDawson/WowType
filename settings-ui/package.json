@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "prepare:fonts": "node -e \"const {spawnSync}=require('node:child_process'); const result=spawnSync(process.platform==='win32'?'python':'python3',['../scripts/stage-settings-fonts.py'],{stdio:'inherit'}); if(result.error)throw result.error; process.exit(result.status??1)\"",
+    "predev": "npm run prepare:fonts",
+    "prebuild": "npm run prepare:fonts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.1"
