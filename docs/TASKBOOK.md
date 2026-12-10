@@ -199,7 +199,7 @@ Windows [浮动输入法状态栏](设置中心设计.md#windows-浮动输入法
 
 保留拼音整句、简拼/双拼、模糊音、纠错、自学习、中英混打、五笔、繁体、候选横竖布局、语音、Emoji、互译、时间及计算器、自定义词、剪贴板、跨设备复制粘贴及统计等上游有效功能，以 [仓库 README](https://github.com/OrekiDawson/WowType/blob/main/README.md) 和实际代码为准。不得因为前端统一、安装重构或 CI 精简而改变原有有效输入行为。私密输入不上传，默认关闭的敏感功能保持默认关闭。 系统强制或用户主动离线时，语音和互译仅保留纯本地能力，跨设备同步暂停。允许联网的平台沿用各功能及原隐私默认值。
 
-输入法兼容性按 [输入法与桌面协议兼容](Linux兼容性验收.md#输入法与桌面协议兼容) 交付。Linux 优先核验 KDE Plasma 原生 Wayland、KDE Plasma X11 与 GNOME Wayland，分开记录 Fcitx5、IBus 和旧框架的实际支持与验收。Chromium 和 Electron 分别走原生 Wayland、XWayland。Windows 11 核验 TSF、适用的 IMM32 客户端与其他输入法切换，macOS 核验 InputMethodKit、系统和第三方输入源。覆盖预编辑、选择与上屏、候选位置、快捷键、缩放及多屏；设置中心各类编辑字段补做组字保护和异步重绘回归。平台证据分级沿用原计划、架构和发布门禁。
+输入法兼容性按 [输入法与桌面协议兼容](Linux兼容性验收.md#输入法与桌面协议兼容) 交付。Linux 优先核验 KDE Plasma 原生 Wayland、KDE Plasma X11 与 GNOME Wayland，分开记录 Fcitx5、IBus 和旧框架的实际支持与验收。Chromium 和 Electron 分别走原生 Wayland、XWayland。Windows 11 核验 TSF、适用的 IMM32 客户端与其他输入法切换，macOS 核验 InputMethodKit、系统和第三方输入源。覆盖预编辑、选择与上屏、候选位置、快捷键、缩放及多屏；设置中心各类编辑字段补做组字保护、异步重绘及保存返回期间继续编辑的回归。平台证据分级沿用原计划、架构和发布门禁。
 
 ## 11. P0：真实跨平台验收
 
