@@ -15,6 +15,7 @@
 ```bash
 git clone https://github.com/Gloridust/WowType.git
 cd WowType/relay/cloudflare
+npm ci
 npx wrangler deploy
 ```
 
@@ -72,6 +73,7 @@ Worker 的代码直接在 node 里跑（假的 Durable Object 存储）。`cargo
 
 ```bash
 cd relay/cloudflare
+npm ci
 echo 'TOKEN=随便一串' > .dev.vars
 npx wrangler dev --port 8791        # 另开一个终端
 node test/live.mjs http://127.0.0.1:8791 随便一串
