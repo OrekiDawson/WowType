@@ -19,6 +19,7 @@
 #ifndef OutputDir
   #define OutputDir "."
 #endif
+#define SharedSettings FileExists(SourceDir + "\wowtype-settings-ui.exe")
 
 [Setup]
 ; 别改：系统按它认出这是同一个程序（升级、卸载）
@@ -116,17 +117,28 @@ OnlyOnTheseArchitectures=这个安装程序只能装在这些处理器的 Window
 ; 以前升级时换下来的旧文件：现在没人用了就删掉（还被用着的删不掉，留到下一次）
 Type: files; Name: "{app}\wowtype.dll.old-*"
 Type: files; Name: "{app}\wowtype-settings.exe.old-*"
+Type: files; Name: "{app}\wowtype-settings-ui.exe.old-*"
+#if !SharedSettings
+Type: files; Name: "{app}\wowtype-settings-ui.exe"
+Type: files; Name: "{autoprograms}\WowType 统一设置（预览）.lnk"
+#endif
 
 [Files]
 Source: "{#SourceDir}\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; regserver：装好后调 DllRegisterServer（COM 类、简体中文的输入法配置、能力类别），卸载时先注销
 Source: "{#SourceDir}\wowtype.dll"; DestDir: "{app}"; Flags: ignoreversion regserver uninsrestartdelete
 Source: "{#SourceDir}\wowtype-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
+#if SharedSettings
+Source: "{#SourceDir}\wowtype-settings-ui.exe"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
+#endif
 Source: "{#SourceDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\WowType 设置"; Filename: "{app}\wowtype-settings.exe"
+#if SharedSettings
+Name: "{autoprograms}\WowType 统一设置（预览）"; Filename: "{app}\wowtype-settings-ui.exe"
+#endif
 
 [Run]
 ; 加进当前用户的键盘列表（没有中文就连中文一起加），Win + 空格就能切到；以装的人自己的身份，不是管理员的
@@ -140,6 +152,7 @@ Filename: "{app}\wowtype-settings.exe"; Parameters: "--disable-input"; RunOnceId
 [UninstallDelete]
 Type: files; Name: "{app}\wowtype.dll.old-*"
 Type: files; Name: "{app}\wowtype-settings.exe.old-*"
+Type: files; Name: "{app}\wowtype-settings-ui.exe.old-*"
 
 [Code]
 // 正在用着输入法的应用锁着旧的 wowtype.dll：不能覆盖，但能改名。改了名，新的照样装上，
@@ -164,5 +177,8 @@ begin
   begin
     MoveAside('wowtype.dll');
     MoveAside('wowtype-settings.exe');
+#if SharedSettings
+    MoveAside('wowtype-settings-ui.exe');
+#endif
   end;
 end;
