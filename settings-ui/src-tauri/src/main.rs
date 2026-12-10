@@ -22,7 +22,7 @@ static CUSTOM_WORDS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[serde(rename_all = "camelCase")]
 struct NetworkPolicyStatus {
     network_allowed: bool,
-    message: Option<&'static str>,
+    offline_reason: Option<&'static str>,
 }
 
 fn check_network_setting(
@@ -31,8 +31,8 @@ fn check_network_setting(
     policy: wowtype_platform_policy::NetworkPolicy,
 ) -> Result<(), String> {
     let network_setting = matches!(key, "Translate" | "TranslateFormal" | "TranslateOneShot" | "CheckUpdate" | "BetaUpdates");
-    if network_setting && value == "True" && !policy.allows_network() {
-        return Err(wowtype_platform_policy::OFFLINE_MODE_MESSAGE.into());
+    if network_setting && value == "True" {
+        policy.ensure_network().map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -444,22 +444,123 @@ fn custom_words_revision(mut reader: impl Read) -> io::Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-#[tauri::command]
-async fn load_custom_words() -> Result<CustomWordsSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(|| read_custom_words_snapshot(&custom_words_path()?))
-        .await
-        .map_err(|error| error.to_string())?
+fn custom_words_path_revision(path: &Path) -> io::Result<String> {
+    match fs::File::open(path) {
+        Ok(file) => custom_words_revision(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("missing".into()),
+        Err(error) => Err(error),
+    }
 }
 
-fn read_custom_words_snapshot(path: &Path) -> Result<CustomWordsSnapshot, String> {
-    let file = match fs::File::open(path) {
+struct RevisionWriter<'a, W> {
+    output: W,
+    digest: &'a mut Sha256,
+}
+
+impl<W: Write> Write for RevisionWriter<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.output.write(bytes)?;
+        self.digest.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+#[tauri::command]
+async fn open_custom_words_in_editor() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path = custom_words_path()?;
+        let path = if path.is_absolute() {
+            path
+        } else {
+            env::current_dir().map_err(|error| error.to_string())?.join(path)
+        };
+
+        {
+            let _guard = CUSTOM_WORDS_WRITE_LOCK.lock()
+                .map_err(|_| "Custom word writer is unavailable")?;
+            let parent = path.parent().ok_or("Custom word path has no parent")?;
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => file.write_all(CUSTOM_WORD_FILE_HEADER.as_bytes())
+                    .map_err(|error| error.to_string())?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && path.is_file() => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+
+        launch_custom_words_editor(&path)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[cfg(target_os = "windows")]
+fn launch_custom_words_editor(path: &Path) -> Result<(), String> {
+    let system_root = env::var_os("SystemRoot").ok_or("Windows directory is unavailable")?;
+    let editor = PathBuf::from(system_root).join("System32").join("notepad.exe");
+    std::process::Command::new(editor).arg(path)
+        .spawn().map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn launch_custom_words_editor(path: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open").arg("-e").arg(path)
+        .status().map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("TextEdit launch failed: {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn launch_custom_words_editor(path: &Path) -> Result<(), String> {
+    use gio::prelude::*;
+    // 按纯文本选择程序，避免 .tsv 的默认文件关联打开电子表格。
+    let editor = gio::AppInfo::default_for_type("text/plain", false)
+        .ok_or("No default text editor is available")?;
+    editor.launch(&[gio::File::for_path(path)], None::<&gio::AppLaunchContext>)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn load_custom_words(known_revision: Option<String>) -> Result<Option<CustomWordsSnapshot>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_changed_custom_words(&custom_words_path()?, known_revision.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_changed_custom_words(path: &Path, known_revision: Option<&str>) -> Result<Option<CustomWordsSnapshot>, String> {
+    let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(CustomWordsSnapshot { rows: Vec::new(), revision: Some("missing".into()) });
+            return Ok((known_revision != Some("missing")).then(|| CustomWordsSnapshot {
+                rows: Vec::new(),
+                revision: Some("missing".into()),
+            }));
         }
         Err(error) => return Err(error.to_string()),
     };
-    read_custom_words_from(BufReader::new(file)).map_err(|error| error.to_string())
+
+    if let Some(已知版本) = known_revision {
+        let 当前版本 = custom_words_revision(&mut file).map_err(|error| error.to_string())?;
+        if 当前版本 == 已知版本 {
+            return Ok(None);
+        }
+        // 复用同一文件句柄。外部编辑器原子替换路径时，仍按实际读取的内容生成版本。
+        file.rewind().map_err(|error| error.to_string())?;
+    }
+
+    let 词库快照 = read_custom_words_from(BufReader::new(file)).map_err(|error| error.to_string())?;
+    Ok((known_revision.is_none() || 词库快照.revision.as_deref() != known_revision).then_some(词库快照))
+}
+
+#[cfg(test)]
+fn read_custom_words_snapshot(path: &Path) -> Result<CustomWordsSnapshot, String> {
+    read_changed_custom_words(path, None).map(|snapshot| snapshot.expect("unconditional word snapshot"))
 }
 
 #[cfg(test)]
@@ -678,7 +779,7 @@ fn parse_custom_word_import(raw: &str) -> Result<Vec<CustomWord>, String> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let exported_backup = raw.lines().next() == Some(CUSTOM_WORD_BACKUP_HEADER);
     let mut incoming = Vec::<CustomWord>::new();
-    let mut positions = BTreeMap::<String, usize>::new();
+    let mut positions = BTreeMap::<&str, usize>::new();
     for (index, line) in raw.lines().enumerate() {
         if line.is_empty() || line.starts_with('#') { continue; }
         let mut fields = line.splitn(4, '\t');
@@ -697,10 +798,10 @@ fn parse_custom_word_import(raw: &str) -> Result<Vec<CustomWord>, String> {
         let entry = CustomWord { code: code.to_owned(), word: word.to_owned(), frequency, extra_columns };
         if exported_backup {
             incoming.push(entry);
-        } else if let Some(&position) = positions.get(&entry.word) {
+        } else if let Some(&position) = positions.get(word) {
             incoming[position] = entry;
         } else {
-            positions.insert(entry.word.clone(), incoming.len());
+            positions.insert(word, incoming.len());
             incoming.push(entry);
         }
     }
@@ -765,18 +866,18 @@ fn export_custom_words_at(path: &Path, directory: &Path) -> io::Result<String> {
 
 fn merge_prepared_custom_word_import(
     mut existing: Vec<CustomWord>, incoming: Vec<CustomWord>,
-) -> Result<(Vec<CustomWord>, String), String> {
+) -> Vec<CustomWord> {
     let imported_words = incoming.iter().map(|entry| entry.word.as_str()).collect::<BTreeSet<_>>();
     existing.retain(|entry| !imported_words.contains(entry.word.as_str()));
     existing.extend(incoming);
-    // Preserve legacy rows already on disk or in a backup.
-    let serialized = serialize_custom_words(&existing, existing.len())?;
-    Ok((existing, serialized))
+    existing
 }
 
 #[cfg(test)]
 fn merge_custom_word_import(existing: Vec<CustomWord>, raw: &str) -> Result<(Vec<CustomWord>, String), String> {
-    merge_prepared_custom_word_import(existing, parse_custom_word_import(raw)?)
+    let words = merge_prepared_custom_word_import(existing, parse_custom_word_import(raw)?);
+    let serialized = serialize_custom_words(&words, words.len())?;
+    Ok((words, serialized))
 }
 
 #[tauri::command]
@@ -793,7 +894,11 @@ async fn import_custom_words(contents: String) -> Result<CustomWordsSnapshot, St
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CustomWordEdit {
     Add { word: String, code: String },
-    Delete { word: String },
+    Delete {
+        word: String,
+        #[serde(default, rename = "expectedRevision")]
+        expected_revision: Option<String>,
+    },
     Restore { word: String, lines: Vec<String> },
 }
 
@@ -836,14 +941,14 @@ fn custom_word_content(line: &str) -> &str {
 fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordEditResult, String> {
     let delete = matches!(edit, CustomWordEdit::Delete { .. });
     let restore = matches!(edit, CustomWordEdit::Restore { .. });
-    let (word, new_entry, removed_lines) = match edit {
+    let (word, new_entry, removed_lines, expected_revision) = match edit {
         CustomWordEdit::Add { word, code } => {
             let word = word.trim().to_owned();
             let entry = CustomWord { code, word: word.clone(), frequency: None, extra_columns: None };
-            (word, vec![entry], vec![])
+            (word, vec![entry], vec![], None)
         }
-        CustomWordEdit::Delete { word } => (word, vec![], vec![]),
-        CustomWordEdit::Restore { word, lines } => (word, vec![], lines),
+        CustomWordEdit::Delete { word, expected_revision } => (word, vec![], vec![], expected_revision),
+        CustomWordEdit::Restore { word, lines } => (word, vec![], lines, None),
     };
     // Undo uses the original TSV, including legacy codes and optional columns.
     // A restore request may only append rows for the deleted word.
@@ -855,6 +960,12 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
         })
     {
         return Err("Invalid custom word edit".into());
+    }
+    if let Some(expected) = expected_revision.as_deref() {
+        // Reject stale selections before creating or writing the replacement file.
+        if custom_words_path_revision(path).map_err(|error| error.to_string())? != expected {
+            return Err("custom-word-edit-conflict".into());
+        }
     }
     let serialized = validate_custom_words(&new_entry)?;
     let rows = if restore {
@@ -869,8 +980,9 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
     let mut matched = false;
     let mut newline = "\n";
     let mut needs_separator = false;
+    let mut output_digest = Sha256::new();
     {
-        let mut output = BufWriter::new(&mut staged);
+        let mut output = RevisionWriter { output: BufWriter::new(&mut staged), digest: &mut output_digest };
         match fs::File::open(path) {
             Ok(file) => {
                 let mut source = BufReader::new(file);
@@ -917,12 +1029,16 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 result.source_revision = Some("missing".into());
                 result.revision = result.source_revision.clone();
-                if delete { return Ok(result); }
-                if let Some(header) = serialized.lines().next() {
-                    writeln!(output, "{header}").map_err(|error| error.to_string())?;
+                if !delete {
+                    if let Some(header) = serialized.lines().next() {
+                        writeln!(output, "{header}").map_err(|error| error.to_string())?;
+                    }
                 }
             }
             Err(error) => return Err(error.to_string()),
+        }
+        if expected_revision.as_ref().is_some_and(|expected| result.source_revision.as_ref() != Some(expected)) {
+            return Err("custom-word-edit-conflict".into());
         }
         // 撤销删除时保留窗口外新写入的同名词，避免覆盖更新。
         if (restore && matched) || (delete && !matched) {
@@ -943,13 +1059,8 @@ fn edit_custom_words_at(path: &Path, edit: CustomWordEdit) -> Result<CustomWordE
         output.flush().map_err(|error| error.to_string())?;
     }
     staged.as_file().sync_all().map_err(|error| error.to_string())?;
-    staged.rewind().map_err(|error| error.to_string())?;
-    result.revision = Some(custom_words_revision(staged.as_file()).map_err(|error| error.to_string())?);
-    let current = match fs::File::open(path) {
-        Ok(file) => custom_words_revision(file).map_err(|error| error.to_string())?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => "missing".into(),
-        Err(error) => return Err(error.to_string()),
-    };
+    result.revision = Some(format!("{:x}", output_digest.finalize()));
+    let current = custom_words_path_revision(path).map_err(|error| error.to_string())?;
     if result.source_revision.as_deref() != Some(current.as_str()) {
         return Err("custom-word-edit-conflict".into());
     }
@@ -981,28 +1092,34 @@ fn validated_custom_word_code(item: &CustomWord) -> Result<String, String> {
     Ok(code)
 }
 
+const CUSTOM_WORD_FILE_HEADER: &str = "# WowType custom words: code<TAB>word. Use \\\\n to add a line break in a word.\n";
+
+fn custom_word_row(item: &CustomWord, code: &str, word: &str) -> String {
+    let mut row = String::new();
+    row.push_str(code);
+    row.push('\t');
+    row.push_str(word);
+    if let Some(frequency) = &item.frequency {
+        row.push('\t');
+        row.push_str(frequency);
+    } else if item.extra_columns.is_some() {
+        row.push('\t');
+    }
+    if let Some(columns) = &item.extra_columns {
+        row.push('\t');
+        row.push_str(columns);
+    }
+    row
+}
+
 fn serialize_custom_words(words: &[CustomWord], validate_from: usize) -> Result<String, String> {
-    let mut output = String::from("# WowType custom words: code<TAB>word. Use \\\\n to add a line break in a word.\n");
+    let mut output = String::from(CUSTOM_WORD_FILE_HEADER);
     for (index, item) in words.iter().enumerate() {
         if index >= validate_from {
             let code = validated_custom_word_code(item)?;
-            output.push_str(&code);
-            output.push('\t');
-            output.push_str(item.word.trim());
+            output.push_str(&custom_word_row(item, &code, item.word.trim()));
         } else {
-            output.push_str(&item.code);
-            output.push('\t');
-            output.push_str(&item.word);
-        }
-        if let Some(frequency) = &item.frequency {
-            output.push('\t');
-            output.push_str(frequency);
-        } else if item.extra_columns.is_some() {
-            output.push('\t');
-        }
-        if let Some(columns) = &item.extra_columns {
-            output.push('\t');
-            output.push_str(columns);
+            output.push_str(&custom_word_row(item, &item.code, &item.word));
         }
         output.push('\n');
     }
@@ -1010,7 +1127,7 @@ fn serialize_custom_words(words: &[CustomWord], validate_from: usize) -> Result<
 }
 
 fn write_custom_word_lines<R: BufRead + Seek, W: Write>(
-    mut existing: R, words: &[CustomWord], validated: &str, output: &mut W,
+    mut existing: R, words: &[CustomWord], render_row: impl Fn(usize, &CustomWord) -> String, output: &mut W,
 ) -> io::Result<()> {
     struct OriginalWord {
         line: String,
@@ -1033,7 +1150,8 @@ fn write_custom_word_lines<R: BufRead + Seek, W: Write>(
 
     let mut wanted = BTreeMap::<&CustomWord, usize>::new();
     for word in words { *wanted.entry(word).or_default() += 1; }
-    let mut original = BTreeMap::<CustomWord, VecDeque<OriginalWord>>::new();
+    // 只有保留的原始词条才需要队列。新增词条直接在输出阶段生成。
+    let mut retained_rows = BTreeMap::<&CustomWord, VecDeque<OriginalWord>>::new();
     let mut retained_positions = BTreeSet::new();
     let mut orphaned_comment_positions = BTreeSet::new();
     let mut moved_comments = BTreeMap::<u64, u64>::new();
@@ -1056,18 +1174,20 @@ fn write_custom_word_lines<R: BufRead + Seek, W: Write>(
             let block = comment_block.get_or_insert((start, end));
             block.1 = end;
         } else if let Some(word) = parse_custom_word_line(content) {
-            if let Some(remaining) = wanted.get_mut(&word) {
-                if *remaining > 0 {
-                    let comments = comment_block.map(|(begin, end)| {
-                        moved_comments.insert(begin, end);
-                        // The BOM is written once at the start of the file.
-                        (begin + if begin == 0 && has_bom { 3 } else { 0 }, end)
-                    });
-                    original.entry(word).or_default().push_back(OriginalWord {
-                        line: content.to_owned(), comments,
-                    });
-                    retained_positions.insert(start);
-                    *remaining -= 1;
+            if let Some((&matched, &remaining)) = wanted.get_key_value(&word).filter(|(_, remaining)| **remaining > 0) {
+                let comments = comment_block.map(|(begin, end)| {
+                    moved_comments.insert(begin, end);
+                    // The BOM is written once at the start of the file.
+                    (begin + if begin == 0 && has_bom { 3 } else { 0 }, end)
+                });
+                retained_rows.entry(matched).or_default().push_back(OriginalWord {
+                    line: content.to_owned(), comments,
+                });
+                retained_positions.insert(start);
+                if remaining == 1 {
+                    wanted.remove(matched);
+                } else {
+                    wanted.insert(matched, remaining - 1);
                 }
             }
             if comment_block.is_some() && !retained_positions.contains(&start) {
@@ -1080,10 +1200,11 @@ fn write_custom_word_lines<R: BufRead + Seek, W: Write>(
         first = false;
         line.clear();
     }
+    drop(wanted);
     existing.seek(SeekFrom::Start(0))?;
-    let mut ordered = words.iter().zip(validated.lines().skip(1)).map(|(word, validated_line)| {
-        original.get_mut(word).and_then(VecDeque::pop_front).unwrap_or_else(|| OriginalWord {
-            line: validated_line.to_owned(), comments: None,
+    let mut ordered = words.iter().enumerate().map(|(index, word)| {
+        retained_rows.get_mut(word).and_then(VecDeque::pop_front).unwrap_or_else(|| OriginalWord {
+            line: render_row(index, word), comments: None,
         })
     }).peekable();
     let mut in_place_comments = None;
@@ -1146,7 +1267,9 @@ fn write_custom_word_lines<R: BufRead + Seek, W: Write>(
 fn preserve_custom_word_lines(existing: Option<&str>, words: &[CustomWord], validated: &str) -> String {
     let Some(existing) = existing else { return validated.to_owned(); };
     let mut output = Vec::new();
-    write_custom_word_lines(io::Cursor::new(existing.as_bytes()), words, validated, &mut output).unwrap();
+    let rows: Vec<_> = validated.lines().skip(1).collect();
+    write_custom_word_lines(io::Cursor::new(existing.as_bytes()), words,
+        |index, _| rows[index].into(), &mut output).unwrap();
     String::from_utf8(output).unwrap()
 }
 
@@ -1171,19 +1294,31 @@ fn import_custom_words_at(path: &Path, raw: &str) -> Result<CustomWordsSnapshot,
     } else {
         (Vec::new(), None)
     };
-    let (words, serialized) = merge_prepared_custom_word_import(existing_words, incoming)?;
+    let words = merge_prepared_custom_word_import(existing_words, incoming);
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| "custom-word-import-write")?;
-    if let Some(snapshot) = snapshot.as_mut() {
-        let mut output = BufWriter::new(&mut staged);
-        write_custom_word_lines(BufReader::new(snapshot), &words, &serialized, &mut output)
-            .map_err(|_| "custom-word-import-write")?;
-        output.flush().map_err(|_| "custom-word-import-write")?;
-    } else {
-        staged.write_all(serialized.as_bytes()).map_err(|_| "custom-word-import-write")?;
+    let mut digest = Sha256::new();
+    {
+        let mut output = RevisionWriter { output: BufWriter::new(&mut staged), digest: &mut digest };
+        let mut write_rows = || -> io::Result<()> {
+            if let Some(snapshot) = snapshot.as_mut() {
+                write_custom_word_lines(BufReader::new(snapshot), &words, |_, word| {
+                    let mut row = custom_word_row(word, &word.code, &word.word);
+                    // The existing-file path writes LF for fallback rows.
+                    if row.ends_with('\r') { row.pop(); }
+                    row
+                }, &mut output)?;
+            } else {
+                output.write_all(CUSTOM_WORD_FILE_HEADER.as_bytes())?;
+                for word in &words {
+                    writeln!(output, "{}", custom_word_row(word, &word.code, &word.word))?;
+                }
+            }
+            output.flush()
+        };
+        write_rows().map_err(|_| "custom-word-import-write")?;
     }
     staged.as_file().sync_all().map_err(|_| "custom-word-import-write")?;
-    staged.rewind().map_err(|_| "custom-word-import-write")?;
-    let revision = custom_words_revision(staged.as_file()).map_err(|_| "custom-word-import-write")?;
+    let revision = format!("{:x}", digest.finalize());
     if !custom_word_snapshot_matches(path, snapshot.as_mut()).map_err(|_| "custom-word-import-read")? {
         return Err("custom-word-import-conflict".into());
     }
@@ -1283,7 +1418,7 @@ mod tests {
         assert_ne!(added.revision, seen.revision);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("{original}\r\nhao\t好\r\n"));
 
-        let deleted = edit_custom_words_at(&path, CustomWordEdit::Delete { word: "你".into() }).unwrap();
+        let deleted = edit_custom_words_at(&path, CustomWordEdit::Delete { word: "你".into(), expected_revision: None }).unwrap();
         assert_eq!(deleted.removed.len(), 2);
         assert_eq!(deleted.removed.concat(), legacy_rows);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("\u{feff}{unchanged}# no trailing newline\r\nhao\t好\r\n"));
@@ -1326,6 +1461,48 @@ mod tests {
     }
 
     #[test]
+    fn word_delete_requires_reselection_after_an_external_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.tsv");
+        fs::write(&path, "ni\t你\nold\t你\nother\t别人\n").unwrap();
+        let visible = read_custom_words_snapshot(&path).unwrap();
+        let updated = "ni\t你\nold\t你\nother\t别人\nnew\t你\n";
+        fs::write(&path, updated).unwrap();
+        let request = serde_json::from_value(serde_json::json!({
+            "kind": "delete", "word": "你", "expectedRevision": visible.revision,
+        })).unwrap();
+        let rejected = edit_custom_words_at(&path, request);
+        assert_eq!(rejected.err().as_deref(), Some("custom-word-edit-conflict"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+
+        let current = read_custom_words_snapshot(&path).unwrap();
+        let removed = edit_custom_words_at(&path, CustomWordEdit::Delete {
+            word: "你".into(), expected_revision: current.revision,
+        }).unwrap();
+        assert_eq!(removed.removed.len(), 3);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "other\t别人\n");
+        assert_eq!(removed.revision, read_custom_words_snapshot(&path).unwrap().revision);
+    }
+
+    #[test]
+    fn word_delete_from_stale_view_does_not_recreate_removed_dictionary_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let subdir = dir.path().join("dictionary");
+        fs::create_dir(&subdir).unwrap();
+        let path = subdir.join("custom.tsv");
+        fs::write(&path, "ni\t你\n").unwrap();
+        let visible = read_custom_words_snapshot(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&subdir).unwrap();
+
+        let rejected = edit_custom_words_at(&path, CustomWordEdit::Delete {
+            word: "你".into(), expected_revision: visible.revision,
+        });
+        assert_eq!(rejected.err().as_deref(), Some("custom-word-edit-conflict"));
+        assert!(!subdir.exists());
+    }
+
+    #[test]
     fn writes_missing_keys_before_sections() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wowtype.conf");
@@ -1346,6 +1523,25 @@ mod tests {
         assert!(!valid_stats_date("2024-04-31"));
         assert!(!valid_stats_date("2024-13-01"));
         assert!(!valid_stats_date("2024-2-01"));
+    }
+
+    #[test]
+    fn unchanged_word_file_is_not_parsed_and_changes_get_their_own_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("custom.tsv");
+        assert!(read_changed_custom_words(&path, Some("missing")).unwrap().is_none());
+
+        // 无效 UTF-8 会让解析失败。版本一致时，只校验字节而不进入解析。
+        fs::write(&path, [0xff]).unwrap();
+        let previous = custom_words_path_revision(&path).unwrap();
+        assert!(read_changed_custom_words(&path, Some(&previous)).unwrap().is_none());
+
+        fs::write(&path, "ni hao\t你好\n").unwrap();
+        let snapshot = read_changed_custom_words(&path, Some(&previous)).unwrap().unwrap();
+        assert_eq!(snapshot.rows[0].word, "你好");
+        let current = custom_words_path_revision(&path).unwrap();
+        assert_eq!(snapshot.revision.as_deref(), Some(current.as_str()));
+        assert!(read_changed_custom_words(&path, Some(&current)).unwrap().is_none());
     }
 
     #[test]
@@ -1439,11 +1635,10 @@ mod tests {
         }
         let mut words = parse_custom_words(&raw);
         words.push(CustomWord { code: "bb".into(), word: "新增".into(), frequency: None, extra_columns: None });
-        let validated = validate_custom_words(&words).unwrap();
         let seeks = Rc::new(Cell::new(0));
         let reader = CountingReader { inner: io::Cursor::new(raw.as_bytes()), seeks: seeks.clone() };
         let mut output = Vec::new();
-        write_custom_word_lines(reader, &words, &validated, &mut output).unwrap();
+        write_custom_word_lines(reader, &words, |_, word| custom_word_row(word, &word.code, &word.word), &mut output).unwrap();
         assert_eq!(String::from_utf8(output).unwrap(), format!("{raw}bb\t新增\n"));
         assert_eq!(seeks.get(), 1);
     }
@@ -1625,8 +1820,11 @@ mod tests {
 
         let backup = export_custom_words_at(&source, dir.path()).unwrap();
         let restored = dir.path().join("restored.tsv");
+        // 恢复到仅有表头的词库，覆盖大量新增词条的写入和摘要校验。
+        fs::write(&restored, CUSTOM_WORD_FILE_HEADER).unwrap();
         let imported = import_custom_words_at(&restored, &fs::read_to_string(dir.path().join(backup)).unwrap()).unwrap();
         assert_eq!(imported.rows, read_custom_words(&source).unwrap());
+        assert_eq!(imported.revision, read_custom_words_snapshot(&restored).unwrap().revision);
 
         edit_custom_words_at(&restored, CustomWordEdit::Add { code: "xin".into(), word: "新词".into() }).unwrap();
         let edited = read_custom_words(&restored).unwrap();
@@ -1666,13 +1864,19 @@ mod tests {
 
     #[test]
     fn offline_policy_rejects_enabling_network_settings_but_preserves_disabling() {
-        let policy = wowtype_platform_policy::NetworkPolicy::OfflineRequired;
-        for key in ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"] {
-            assert!(check_network_setting(key, "True", policy).is_err(), "{key}");
-            assert!(check_network_setting(key, "False", policy).is_ok(), "{key}");
+        use wowtype_platform_policy::NetworkPolicy;
+        for policy in [NetworkPolicy::OfflineRequired, NetworkPolicy::UserOffline] {
+            for key in ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"] {
+                assert_eq!(
+                    check_network_setting(key, "True", policy).unwrap_err(),
+                    policy.offline_reason().unwrap(),
+                    "{key}",
+                );
+                assert!(check_network_setting(key, "False", policy).is_ok(), "{key}");
+            }
+            assert!(check_network_setting("TypingStats", "True", policy).is_ok());
+            assert!(check_network_setting("Voice", "True", policy).is_ok());
         }
-        assert!(check_network_setting("TypingStats", "True", policy).is_ok());
-        assert!(check_network_setting("Voice", "True", policy).is_ok());
     }
 
     #[test]
@@ -2113,11 +2317,15 @@ fn platform_name() -> &'static str {
 
 #[tauri::command]
 fn network_policy() -> NetworkPolicyStatus {
-    let policy = wowtype_platform_policy::NetworkPolicy::current();
+    use wowtype_platform_policy::NetworkPolicy;
+    let policy = NetworkPolicy::current();
     NetworkPolicyStatus {
         network_allowed: policy.allows_network(),
-        message: (!policy.allows_network())
-            .then_some(wowtype_platform_policy::OFFLINE_MODE_MESSAGE),
+        offline_reason: match policy {
+            NetworkPolicy::Allowed => None,
+            NetworkPolicy::OfflineRequired => Some("system"),
+            NetworkPolicy::UserOffline => Some("user"),
+        },
     }
 }
 
@@ -2138,6 +2346,7 @@ fn main() {
             reset_status_bar_position,
             save_shortcut_settings,
             load_custom_words,
+            open_custom_words_in_editor,
             dictionary_sources,
             open_dictionary_homepage,
             import_custom_words,

@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { canonicalTag, languageEntryLabel, languageOptionNames, messagesFor, systemLocale } from "./locale";
 import configSpec from "../../spec/config.json";
 import { formatShortcut } from "./key-display";
+import { 输入法按键 } from "./input-method";
 import "./styles.css";
 
 type Settings = {
@@ -27,7 +28,7 @@ type Settings = {
 type CustomWord = { code: string; word: string };
 type CustomWordEdit =
   | { kind: "add"; word: string; code: string }
-  | { kind: "delete"; word: string }
+  | { kind: "delete"; word: string; expectedRevision?: string }
   | { kind: "restore"; word: string; lines: string[] };
 type CustomWordsSnapshot = { rows: CustomWord[]; revision: string | null };
 type CustomWordEditResult = CustomWordsSnapshot & { removed: string[]; sourceRevision: string | null };
@@ -41,6 +42,60 @@ type StatsReport = { enabled: boolean; days: Array<{date:string;chars:number;act
 type SettingsPage = "general" | "candidates" | "input" | "appearance" | "shortcuts" | "tools" | "words" | "personalData" | "update";
 
 const root = document.querySelector<HTMLElement>("#app")!;
+let 组字输入框: EventTarget | null = null;
+let 组字后刷新 = false;
+let 候选确认按键 = false;
+let 待清理词条草稿: (() => boolean) | undefined;
+
+function 输入法处理(event: KeyboardEvent) {
+  return (组字输入框 !== null && event.target === 组字输入框) || 输入法按键(event);
+}
+
+function 清理已保存词条草稿() {
+  if (组字输入框 instanceof HTMLInputElement && 组字输入框.form?.matches(".word-form")) return false;
+  const 清理 = 待清理词条草稿;
+  待清理词条草稿 = undefined;
+  return 清理?.() ?? false;
+}
+
+document.addEventListener("compositionstart", event => {
+  组字输入框 = event.target;
+}, true);
+
+function 结束组字(event: Event) {
+  if (event.target !== 组字输入框) return;
+  组字输入框 = null;
+  const 需要刷新 = 组字后刷新;
+  组字后刷新 = false;
+  if (!需要刷新 && !待清理词条草稿) return;
+  // 等浏览器处理最终的输入值及选区，再清理草稿或刷新设置。
+  requestAnimationFrame(() => {
+    清理已保存词条草稿();
+    if (需要刷新) render();
+  });
+}
+document.addEventListener("compositionend", 结束组字, true);
+document.addEventListener("focusout", event => {
+  候选确认按键 = false;
+  结束组字(event);
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter") {
+    if (!event.repeat || 输入法处理(event)) 候选确认按键 = 输入法处理(event);
+  }
+}, true);
+document.addEventListener("keyup", event => {
+  if (event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter") 候选确认按键 = false;
+}, true);
+document.addEventListener("pointerdown", () => { 候选确认按键 = false; }, true);
+// 快捷键录入和确认对话框挂在设置根节点之外，同样拦截候选确认触发的提交。
+document.addEventListener("submit", event => {
+  if (组字输入框 !== null || 候选确认按键) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+
 const MAX_CUSTOM_WORD_IMPORT_BYTES = 80 * 1024 * 1024;
 const CUSTOM_WORD_BACKUP_HEADER = "# WowType custom words: code<TAB>word[<TAB>frequency]";
 const DEFAULT_LANGUAGE = "system";
@@ -55,6 +110,7 @@ let text = messagesFor(locale);
 let settings: Settings;
 let defaults: Settings | undefined;
 let networkAllowed = false;
+let offlineReason: "system" | "user" | undefined;
 let pending = new Set<string>();
 let currentPage: SettingsPage = "general";
 const pageOffsets = new Map<SettingsPage, number>();
@@ -79,14 +135,18 @@ let statusBarPositionResetting = false;
 let statsReport: StatsReport = { enabled: false, days: [], totalChars: 0, activeMs: 0 };
 let searchQuery = "";
 let wordQuery = "";
-let windowsWordSelection: { index: number; occurrences: number } | undefined;
+let windowsWordSelection = -1;
 let windowsWordScroll = 0;
+let windowsWordScrollOrigin = 0;
 const windowsWordRowHeight = 46;
+const windowsWordMaxScrollHeight = 16_000_000;
 let newWordDraft = "";
 let newCodeDraft = "";
 let removedWord: { word: string; lines: string[] } | undefined;
 let wordWriteQueue: Promise<void> = Promise.resolve();
 let wordExportJob: Promise<void> | undefined;
+let wordEditorOpened = false;
+let wordEditorRefreshing = false;
 let wordImportsInFlight = 0;
 let wordOperationVersion = 0;
 let saveMessage = "";
@@ -244,10 +304,7 @@ root.addEventListener("click", (event) => {
     const key = select.dataset.key;
     if (select.value === nextValue) {
       if (key && Object.hasOwn(shortcutSettingLabels, key)) {
-        supersedeShortcutReset(key);
-        saveFailures.delete(key);
-        saveMessage = "";
-        renderStatus();
+        cancelShortcutRetry(key);
       }
       return;
     }
@@ -284,6 +341,7 @@ root.addEventListener("click", (event) => {
 });
 
 root.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || 输入法处理(event)) return;
   const result = (event.target as HTMLElement).closest<HTMLButtonElement>(".search-result");
   if (result && ["ArrowDown", "ArrowUp"].includes(event.key)) {
     const results = [...root.querySelectorAll<HTMLButtonElement>(".search-result")];
@@ -341,6 +399,7 @@ document.addEventListener("pointerdown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || 输入法处理(event)) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
     event.preventDefault();
     root.querySelector<HTMLInputElement>("#settings-search")?.focus();
@@ -360,7 +419,10 @@ async function refreshMaximizeButton() {
 window.addEventListener("resize", () => {
   void refreshMaximizeButton();
   const list = root.querySelector<HTMLElement>(".windows-word-list");
-  if (list) paintWindowsWordList(list);
+  if (list) {
+    scrollWindowsWordList(list, windowsWordScroll);
+    paintWindowsWordList(list);
+  }
 });
 root.addEventListener("dblclick", (event) => {
   const target = event.target as HTMLElement;
@@ -523,7 +585,7 @@ function renderStatus() {
     : pending.size ? t("status.saving") : saveMessage;
   if (saveFailures.size) {
     let blockedShortcut: string | undefined;
-    const retryableFailure = [...saveFailures.entries()].find(([key, { value }]) => {
+    const [retryableFailure] = [...saveFailures.entries()].filter(([key, { value }]) => {
       if (key === "CustomWords") return Boolean(retryWordEdit) && !pending.has(key);
       if (key === shortcutResetKey || Object.hasOwn(shortcutSettingLabels, key)) {
         if (shortcutSavePending()) return false;
@@ -536,8 +598,8 @@ function renderStatus() {
       }
       return !pending.has(key) && !writeQueues.has(key);
     });
-    const shortcutMessage = saveMessage || blockedShortcut;
-    if (shortcutMessage) node.append(" ", shortcutMessage);
+    if (saveMessage) node.append(" ", saveMessage);
+    if (blockedShortcut && blockedShortcut !== saveMessage) node.append(" ", blockedShortcut);
     const retry = document.createElement("button");
     retry.className = "status-retry";
     retry.type = "button";
@@ -575,6 +637,11 @@ function renderStatus() {
 const networkSettingKeys = ["Translate", "TranslateTarget", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 const networkToggleKeys = ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 function isNetworkSetting(key: string) { return networkToggleKeys.includes(key); }
+
+function offlineNotice(systemMessage: string) {
+  return t(offlineReason === "system" ? systemMessage
+    : offlineReason === "user" ? "network.userOffline" : "network.policyUnavailable");
+}
 
 function resetValue(key: string) {
   if (key === "locale") return manualLanguage === DEFAULT_LANGUAGE ? undefined : DEFAULT_LANGUAGE;
@@ -771,12 +838,20 @@ const shortcutSettingLabels: Record<string, string> = {
 };
 
 function shortcutBinding(value: string) {
+  if (settings.platform === "linux") {
+    // Fcitx 按大小写解析键名和修饰键。只归并可确认等价的单字符键名和修饰键顺序。
+    const modifiers = value.split("+");
+    const key = modifiers.pop()!;
+    if (!key || key.trim() !== key || new Set(modifiers).size !== modifiers.length
+        || modifiers.some(part => !["Control", "Alt", "Shift", "Super", "Hyper"].includes(part))) {
+      return value;
+    }
+    return [...modifiers.sort(), key.length === 1 ? shortcutKeyName(key) : key].join("+");
+  }
   const parts = value.trim().toLowerCase().split("+").map(part => part.trim());
   const button = parts.pop()!;
-  const platformAliases: Record<string, string> = settings.platform === "linux"
-    ? { ctrl: "control" }
-    : { ctrl: "control", super: "control", option: "alt" };
-  const modifiers = [...new Set(parts.map(part => platformAliases[part] ?? part))].sort();
+  const aliases: Record<string, string> = { ctrl: "control", super: "control", option: "alt" };
+  const modifiers = [...new Set(parts.map(part => aliases[part] ?? part))].sort();
   return [...modifiers, button.length === 1 ? shortcutKeyName(button) : button].join("+");
 }
 
@@ -814,6 +889,12 @@ function supersedeShortcutReset(key: string) {
   const remaining = retryShortcutReset.filter(change => change.key !== key);
   retryShortcutReset = remaining.length ? remaining : undefined;
   if (!retryShortcutReset) saveFailures.delete(shortcutResetKey);
+}
+
+function cancelShortcutRetry(key: string) {
+  supersedeShortcutReset(key);
+  saveFailures.delete(key);
+  renderStatus();
 }
 
 function saveShortcutReset(changes: SettingChange[]) {
@@ -888,7 +969,7 @@ function recordShortcut(key: string, trigger: HTMLButtonElement) {
     capture.focus();
   });
   capture.addEventListener("keydown", event => {
-    if (event.key === "Tab" || event.key === "Escape" || event.repeat || event.isComposing) return;
+    if (event.key === "Tab" || event.key === "Escape" || event.repeat || 输入法处理(event)) return;
     event.preventDefault();
     event.stopPropagation();
     if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
@@ -908,15 +989,13 @@ function recordShortcut(key: string, trigger: HTMLButtonElement) {
     const conflict = shortcutConflict(key, value);
     if (conflict) { event.preventDefault(); showConflict(value, conflict); return; }
     const previous = currentConfigValue(key);
-    supersedeShortcutReset(key);
-    if (previous !== value) {
-      applySettingValue(key, value);
-      void save(key, value, previous);
-    } else {
-      saveFailures.delete(key);
-      saveMessage = "";
-      renderStatus();
+    if (previous === value) {
+      cancelShortcutRetry(key);
+      return;
     }
+    supersedeShortcutReset(key);
+    applySettingValue(key, value);
+    void save(key, value, previous);
   });
   dialog.addEventListener("close", () => { dialog.remove(); trigger.focus({ preventScroll: true }); }, { once: true });
   dialog.showModal();
@@ -1122,7 +1201,7 @@ function updatePage() {
   const checking = updateState.kind === "checking";
   const result = updateState.kind === "checked" ? updateState.result : undefined;
   const channel = result && t(result.prerelease ? "update.prerelease" : "update.stable");
-  const feedback = !networkAllowed ? t("update.offline")
+  const feedback = !networkAllowed ? offlineNotice("update.offline")
     : checking ? t("update.checking")
     : updateState.kind === "error" ? t("update.checkFailed")
     : result?.newer ? t("update.available").replace("{version}", result.latest).replace("{channel}", channel ?? "")
@@ -1238,7 +1317,7 @@ function translatePage() {
   const names = new Intl.DisplayNames([locale], { type: "language" });
   const languages: Array<[string, string]> = ["en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "th", "id", "ar"].map((code) => [code, names.of(code) ?? code]);
   return `<section class="card" aria-label="${t("page.translate.title")}">
-    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${t("network.offlineNotice")}</p>`}
+    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${offlineNotice("network.offlineNotice")}</p>`}
     ${switchRow("Translate", "switch.translate", settings.translate)}
     ${selectRow("TranslateTarget", "field.translateTarget", "help.translateTarget", languages, settings.translateTarget)}
     ${switchRow("TranslateFormal", "switch.translateFormal", settings.translateFormal)}
@@ -1268,33 +1347,57 @@ function updateWindowsWordAction() {
   const button = root.querySelector<HTMLButtonElement>("#delete-selected-word");
   const description = root.querySelector<HTMLElement>("#windows-word-selection");
   if (!button || !description) return;
-  const selection = windowsWordSelection;
-  const entry = selection && customWords[selection.index];
-  button.disabled = pending.has("CustomWords") || Boolean(retryWordEdit) || !entry;
+  const entry = customWords[windowsWordSelection];
+  button.disabled = pending.has("CustomWords") || Boolean(retryWordEdit) || !entry || !customWordsRevision;
   description.hidden = !entry;
-  if (!selection || !entry) {
+  if (!entry) {
     description.textContent = "";
     return;
   }
-  const fields: Record<string, string> = {
-    word: entry.word.replaceAll("\\n", "↵"),
-    code: entry.code,
-    count: selection.occurrences.toLocaleString(locale),
-  };
-  const key = selection.occurrences > 1 ? "status.selectedWordGroup" : "status.selectedWord";
-  const message = t(key).replace(/\{(word|code|count)\}/g, (_, field: string) => fields[field]!);
+  const message = t("status.selectedWord").replace(/\{(word|code)\}/g,
+    (_, field) => field === "word" ? entry.word.replaceAll("\\n", "↵") : entry.code);
   if (description.textContent !== message) description.textContent = message;
 }
 
-function paintWindowsWordList(list: HTMLElement) {
-  // Retain the Windows list's full range without creating a DOM node for each word.
+function sizeWindowsWordList(list: HTMLElement) {
   const content = list.firstElementChild as HTMLElement;
-  content.style.height = `${customWords.length * windowsWordRowHeight}px`;
-  content.style.paddingTop = "0";
+  content.style.height = `${Math.min(customWords.length * windowsWordRowHeight, windowsWordMaxScrollHeight)}px`;
   list.hidden = !customWords.length;
-  const first = Math.max(0, Math.floor(list.scrollTop / windowsWordRowHeight) - 2);
-  const end = Math.min(customWords.length, Math.ceil((list.scrollTop + list.clientHeight) / windowsWordRowHeight) + 2);
-  const selectedIndex = windowsWordSelection?.index ?? -1;
+}
+
+function windowsWordScrollBounds(list: HTMLElement) {
+  const range = Math.max(0, list.scrollHeight - list.clientHeight);
+  const last = Math.max(0, customWords.length * windowsWordRowHeight - list.clientHeight);
+  return { range, last, lastOrigin: Math.max(0, last - range) };
+}
+
+function scrollWindowsWordList(list: HTMLElement, target: number, recenter = false) {
+  const { range, last, lastOrigin } = windowsWordScrollBounds(list);
+  const top = Math.max(0, Math.min(target, last));
+  windowsWordScrollOrigin = Math.min(windowsWordScrollOrigin, lastOrigin);
+  const offset = top - windowsWordScrollOrigin;
+  if (recenter || offset < 0 || offset > range) {
+    // Rebase only the visible segment, keeping its scroll distances at one CSS pixel per pixel.
+    windowsWordScrollOrigin = Math.max(0, Math.min(Math.floor(top - range / 2), lastOrigin));
+  }
+  list.scrollTop = top - windowsWordScrollOrigin;
+  windowsWordScroll = top;
+}
+
+function windowsWordScrollPosition(list: HTMLElement) {
+  const { range, last } = windowsWordScrollBounds(list);
+  // Fractional DPI can put WebView2 one CSS pixel short at the lower edge.
+  const offset = range > 1 && list.scrollTop >= range - 1 ? range : list.scrollTop;
+  return Math.min(last, windowsWordScrollOrigin + offset);
+}
+
+function paintWindowsWordList(list: HTMLElement) {
+  const content = list.firstElementChild as HTMLElement;
+  const strip = content.firstElementChild as HTMLElement;
+  const top = windowsWordScrollPosition(list);
+  const first = Math.max(0, Math.floor(top / windowsWordRowHeight) - 2);
+  const end = Math.min(customWords.length, Math.ceil((top + list.clientHeight) / windowsWordRowHeight) + 2);
+  const selectedIndex = windowsWordSelection;
   const rows = customWords.slice(first, end).map(({code, word}, offset) => {
     const index = first + offset;
     const shown = word.replaceAll("\\n", "↵");
@@ -1303,8 +1406,8 @@ function paintWindowsWordList(list: HTMLElement) {
       <span class="row-title" title="${escape(shown)}">${escape(shown)}</span>
       <span class="row-help" title="${escape(code)}">${escape(code)}</span></div>`;
   });
-  content.style.paddingTop = `${first * windowsWordRowHeight}px`;
-  content.innerHTML = rows.join("");
+  strip.style.top = `${list.scrollTop + first * windowsWordRowHeight - top}px`;
+  strip.innerHTML = rows.join("");
   if (selectedIndex >= first && selectedIndex < end) {
     list.setAttribute("aria-activedescendant", `custom-word-${selectedIndex}`);
   } else {
@@ -1316,34 +1419,36 @@ function paintWindowsWordList(list: HTMLElement) {
 }
 
 function bindWindowsWordList(list: HTMLElement) {
-  (list.firstElementChild as HTMLElement).style.height = `${customWords.length * windowsWordRowHeight}px`;
-  list.scrollTop = windowsWordScroll;
+  sizeWindowsWordList(list);
+  scrollWindowsWordList(list, windowsWordScroll);
   paintWindowsWordList(list);
   let renderFrame = 0;
   list.addEventListener("scroll", () => {
-    windowsWordScroll = list.scrollTop;
     if (renderFrame) return;
     renderFrame = requestAnimationFrame(() => {
       renderFrame = 0;
-      if (list.isConnected) paintWindowsWordList(list);
+      if (!list.isConnected) return;
+      const { range, lastOrigin } = windowsWordScrollBounds(list);
+      const edge = 2 * list.clientHeight;
+      const nearStart = windowsWordScrollOrigin > 0 && list.scrollTop < edge;
+      const nearEnd = windowsWordScrollOrigin < lastOrigin && list.scrollTop > range - edge;
+      windowsWordScroll = windowsWordScrollPosition(list);
+      if (nearStart || nearEnd) scrollWindowsWordList(list, windowsWordScroll, true);
+      paintWindowsWordList(list);
     });
   }, { passive: true });
   function select(index: number) {
     const selectedIndex = Math.max(0, Math.min(index, customWords.length - 1));
-    const entry = customWords[selectedIndex];
-    if (!entry) return;
-    let occurrences = 0;
-    for (const row of customWords) {
-      if (row.word === entry.word) occurrences += 1;
-    }
-    windowsWordSelection = { index: selectedIndex, occurrences };
+    if (!customWords[selectedIndex]) return;
+    windowsWordSelection = selectedIndex;
     const top = selectedIndex * windowsWordRowHeight;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (top + windowsWordRowHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = top + windowsWordRowHeight - list.clientHeight;
+    const viewport = windowsWordScrollPosition(list);
+    if (top < viewport) scrollWindowsWordList(list, top);
+    else if (top + windowsWordRowHeight > viewport + list.clientHeight) {
+      scrollWindowsWordList(list, top + windowsWordRowHeight - list.clientHeight);
     }
+    windowsWordScroll = windowsWordScrollPosition(list);
     paintWindowsWordList(list);
-    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   list.addEventListener("click", event => {
     const row = (event.target as HTMLElement).closest<HTMLElement>("[data-word-index]");
@@ -1352,9 +1457,9 @@ function bindWindowsWordList(list: HTMLElement) {
     select(Number(row.dataset.wordIndex));
   });
   list.addEventListener("keydown", event => {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (输入法处理(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     const page = Math.max(1, Math.floor(list.clientHeight / windowsWordRowHeight));
-    const selectedIndex = windowsWordSelection?.index ?? -1;
+    const selectedIndex = windowsWordSelection;
     const index = Math.max(0, selectedIndex);
     const destinations: Record<string, number> = {
       ArrowDown: selectedIndex + 1, ArrowUp: index - 1,
@@ -1366,10 +1471,11 @@ function bindWindowsWordList(list: HTMLElement) {
     select(destinations[event.key]!);
   });
   root.querySelector<HTMLButtonElement>("#delete-selected-word")?.addEventListener("click", () => {
-    const entry = windowsWordSelection && customWords[windowsWordSelection.index];
-    if (!entry || pending.has("CustomWords") || retryWordEdit) return;
+    const entry = customWords[windowsWordSelection];
+    const expectedRevision = customWordsRevision;
+    if (!entry || !expectedRevision || pending.has("CustomWords") || retryWordEdit) return;
     list.focus({ preventScroll: true });
-    void editWords({ kind: "delete", word: entry.word });
+    void editWords({ kind: "delete", word: entry.word, expectedRevision });
   });
 }
 
@@ -1381,7 +1487,7 @@ function wordsPage() {
     <button id="add-word" type="submit">${icon("add")}<span>${t("action.add")}</span></button></form>
     <p id="word-code-help" class="row-help">${t("help.wordCodeOnAdd")}</p>
     <p id="word-edit-status" class="word-import-status" role="status">${wordEditMessage ? escape(t(wordEditMessage)) : ""}</p></section>
-  <section class="card" data-setting="CustomWords" tabindex="-1"><div class="card-heading"><h2>${icon("menu_book")}<span id="word-count">${t("group.customWords")} (${customWords.length})</span></h2><div class="word-actions"><button type="button" id="import-words">${icon("file_upload")}<span>${platformActionLabel("action.importWords")}</span></button><button type="button" id="export-words">${icon("file_download")}<span>${t("action.exportWords")}</span></button><input id="word-file" type="file" accept=".tsv,.txt,text/plain" hidden></div></div>
+  <section class="card" data-setting="CustomWords" tabindex="-1"><div class="card-heading"><h2>${icon("menu_book")}<span id="word-count">${t("group.customWords")} (${customWords.length})</span></h2><div class="word-actions"><button type="button" id="import-words">${icon("file_upload")}<span>${platformActionLabel("action.importWords")}</span></button><button type="button" id="export-words">${icon("file_download")}<span>${t("action.exportWords")}</span></button><button type="button" id="open-custom-words">${icon("open_in_new")}<span>${t("action.openCustomWords")}</span></button><input id="word-file" type="file" accept=".tsv,.txt,text/plain" hidden></div></div>
     <p id="word-import-status" class="word-import-status" role="status" aria-live="polite">${escape(wordImportMessage)}</p>
     <p id="word-export-status" class="word-import-status" role="status">${escape(wordExportMessage)}</p>
     <button type="button" id="cancel-word-import" class="status-retry" hidden>${t("action.cancelImport")}</button>
@@ -1389,12 +1495,12 @@ function wordsPage() {
     ${settings.platform !== "windows" ? `<label class="word-search" ${customWords.length > 8 ? "" : "hidden"}>${icon("search")}<input id="word-search" type="search" value="${escape(wordQuery)}" placeholder="${t("field.searchWords")}" aria-label="${t("field.searchWords")}"></label>` : ""}
     ${settings.platform === "windows" ? `
       <div class="word-list windows-word-list" id="word-list" role="listbox" aria-labelledby="word-count"
-        tabindex="0" ${customWords.length ? "" : "hidden"}><div></div></div>
+        tabindex="0" ${customWords.length ? "" : "hidden"}><div><div></div></div></div>
       <p id="windows-word-empty" class="empty-state" ${customWords.length ? "hidden" : ""}>${t("status.noCustomWords")}</p>
       <div class="word-actions windows-word-actions"><span id="windows-word-selection" class="row-help" hidden></span>
         <button type="button" id="delete-selected-word" aria-describedby="windows-word-selection" disabled>
           ${icon("delete")}<span>${t("action.deleteSelectedWord")}</span></button></div>`
-      : `<div class="word-list" id="word-list">${wordListMarkup()}</div>`}
+      : `<div class="word-list" id="word-list" tabindex="-1" role="group" aria-labelledby="word-count">${wordListMarkup()}</div>`}
     </section>
     <section class="card dictionary-sources" data-setting="DictionarySources" tabindex="-1">
       <h2>${t("dictionary.sources")}</h2><div id="dictionary-source-content">${dictionarySourceMarkup()}</div>
@@ -1509,9 +1615,14 @@ function navigate(page: SettingsPage, setting?: string) {
   render();
   void refreshStatusBarPosition();
   if (!setting) root.querySelector<HTMLElement>(".page-heading h1")?.focus({ preventScroll: true });
+  if (page === "words") refreshWordsAfterEditor();
 }
 
 function render() {
+  if (组字输入框 instanceof Node && root.contains(组字输入框)) {
+    组字后刷新 = true;
+    return;
+  }
   const outgoing = root.querySelector<HTMLElement>(".content[data-current-page]");
   if (outgoing) pageOffsets.set(outgoing.dataset.currentPage as SettingsPage, outgoing.scrollTop);
   const oldActive = outgoing?.dataset.currentPage === currentPage && document.activeElement instanceof HTMLInputElement
@@ -1690,6 +1801,7 @@ function bind() {
     search.setAttribute("aria-expanded", String(Boolean(searchQuery.trim())));
   });
   search.addEventListener("keydown", (event) => {
+    if (输入法处理(event)) return;
     if (event.key === "ArrowDown") {
       root.querySelector<HTMLButtonElement>(".search-result")?.focus();
       event.preventDefault();
@@ -1714,7 +1826,7 @@ function bind() {
     if (navigationOpen) root.querySelector<HTMLButtonElement>(".nav-item[aria-current]")?.focus();
   });
   root.querySelector<HTMLElement>("#settings-navigation")?.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !navigationOpen) return;
+    if (event.key !== "Escape" || !navigationOpen || 输入法处理(event)) return;
     root.querySelector<HTMLButtonElement>("#toggle-navigation")?.click();
     root.querySelector<HTMLButtonElement>("#toggle-navigation")?.focus();
   });
@@ -1789,7 +1901,7 @@ function bind() {
       commitNumber(key, value);
     });
     input.addEventListener("keydown", event => {
-      if (event.isComposing) return;
+      if (输入法处理(event)) return;
       if (event.key === "Enter") input.blur();
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
@@ -1830,7 +1942,7 @@ function bind() {
   });
   root.querySelector<HTMLFormElement>(".word-form")?.addEventListener("submit", event => {
     event.preventDefault();
-    if (pending.has("CustomWords") || retryWordEdit) return;
+    if (pending.has("CustomWords") || retryWordEdit || 清理已保存词条草稿()) return;
     const word = newWordDraft.trim();
     const code = newCodeDraft.trim();
     if (!word || /[\t\r\n]/.test(word) || /[\t\r\n]/.test(code)) {
@@ -1839,15 +1951,19 @@ function bind() {
     }
     wordEditStatus("");
     void editWords({ kind: "add", word, code }, () => {
-      if (newWordDraft.trim() !== word || newCodeDraft.trim() !== code) return;
-      newWordDraft = ""; newCodeDraft = "";
-      const wordInput = root.querySelector<HTMLInputElement>("#new-word");
-      const codeInput = root.querySelector<HTMLInputElement>("#new-code");
-      if (wordInput && codeInput) {
-        wordInput.value = "";
-        codeInput.value = "";
-        if (event.target instanceof HTMLElement && event.target.contains(document.activeElement)) wordInput.focus();
-      }
+      待清理词条草稿 = () => {
+        if (newWordDraft.trim() !== word || newCodeDraft.trim() !== code) return false;
+        newWordDraft = ""; newCodeDraft = "";
+        const wordInput = root.querySelector<HTMLInputElement>("#new-word");
+        const codeInput = root.querySelector<HTMLInputElement>("#new-code");
+        if (wordInput && codeInput) {
+          wordInput.value = "";
+          codeInput.value = "";
+          if (event.target instanceof HTMLElement && event.target.contains(document.activeElement)) wordInput.focus();
+        }
+        return true;
+      };
+      清理已保存词条草稿();
     });
   });
   bindDictionarySourceActions();
@@ -1886,6 +2002,19 @@ function bind() {
     } finally {
       statusBarPositionResetting = false;
       syncStatusBarPositionButton();
+    }
+  });
+  root.querySelector<HTMLButtonElement>("#open-custom-words")?.addEventListener("click", async event => {
+    const 打开按钮 = event.currentTarget as HTMLButtonElement;
+    打开按钮.disabled = true;
+    try {
+      await invoke("open_custom_words_in_editor");
+      wordEditorOpened = true;
+      if (document.hasFocus()) refreshWordsAfterEditor();
+    } catch {
+      status(t("status.openCustomWordsFailed"));
+    } finally {
+      打开按钮.disabled = false;
     }
   });
   root.querySelector<HTMLButtonElement>("#cancel-word-import")?.addEventListener("click", () => {
@@ -1999,9 +2128,14 @@ function refreshWordList() {
   if (currentPage !== "words") return;
   const list = root.querySelector<HTMLElement>("#word-list");
   if (!list) return;
+  const focused = document.activeElement;
+  const focusedWord = focused instanceof HTMLButtonElement && list.contains(focused)
+    ? focused.dataset.removeWord : undefined;
   const count = root.querySelector<HTMLElement>("#word-count");
   if (count) count.textContent = `${t("group.customWords")} (${customWords.length})`;
   if (settings.platform === "windows") {
+    sizeWindowsWordList(list);
+    scrollWindowsWordList(list, windowsWordScroll);
     paintWindowsWordList(list);
   } else {
     list.innerHTML = wordListMarkup();
@@ -2012,6 +2146,11 @@ function refreshWordList() {
   if (undo) undo.hidden = !removedWord;
   const wordEditingUnavailable = pending.has("CustomWords") || Boolean(retryWordEdit);
   list.querySelectorAll<HTMLButtonElement>("[data-remove-word]").forEach(button => { button.disabled = wordEditingUnavailable; });
+  if (focusedWord !== undefined) {
+    const original = list.querySelector<HTMLButtonElement>(`[data-remove-word="${CSS.escape(focusedWord)}"]:not(:disabled)`);
+    (original ?? root.querySelector<HTMLElement>(".word-search:not([hidden]) input") ?? list)
+      .focus({ preventScroll: true });
+  }
 }
 
 function queueWordOperation(run: () => Promise<void>) {
@@ -2029,12 +2168,30 @@ function queueWordOperation(run: () => Promise<void>) {
 function replaceCustomWords(snapshot: CustomWordsSnapshot) {
   customWords = snapshot.rows;
   customWordsRevision = snapshot.revision;
-  windowsWordSelection = undefined;
+  windowsWordSelection = -1;
 }
 
-async function reloadCustomWords() {
-  replaceCustomWords(await invoke<CustomWordsSnapshot>("load_custom_words"));
+async function reloadCustomWords(knownRevision: string | null = null) {
+  const snapshot = await invoke<CustomWordsSnapshot | null>("load_custom_words", { knownRevision });
+  if (!snapshot) return false;
+  replaceCustomWords(snapshot);
+  return true;
 }
+
+function refreshWordsAfterEditor() {
+  if (!wordEditorOpened || wordEditorRefreshing || currentPage !== "words") return;
+  wordEditorRefreshing = true;
+  // 与已有编辑串行，但只读刷新不禁用按钮，以免打断键盘焦点。
+  wordWriteQueue = wordWriteQueue.then(async () => {
+    try {
+      if (await reloadCustomWords(customWordsRevision)) refreshWordList();
+    } catch {
+      wordEditStatus("status.reloadWordsFailed");
+    }
+  }).finally(() => { wordEditorRefreshing = false; });
+}
+
+window.addEventListener("focus", refreshWordsAfterEditor);
 
 function editWords(edit: CustomWordEdit, onSaved?: () => void) {
   const run = async () => {
@@ -2067,7 +2224,24 @@ function editWords(edit: CustomWordEdit, onSaved?: () => void) {
         root.querySelector<HTMLInputElement>("#new-code")?.focus();
         return;
       }
-      if (error === "custom-word-edit-conflict") wordEditStatus("status.wordEditConflict");
+      if (error === "custom-word-edit-conflict") {
+        if (edit.kind === "delete" && edit.expectedRevision) {
+          retryWordEdit = undefined;
+          saveFailures.delete("CustomWords");
+          saveMessage = "";
+          windowsWordSelection = -1;
+          customWordsRevision = null;
+          try {
+            await reloadCustomWords();
+            wordEditStatus("status.wordDeleteReselect");
+          } catch {
+            wordEditStatus("status.wordDeleteReloadFailed");
+          }
+          refreshWordList();
+          return;
+        }
+        wordEditStatus("status.wordEditConflict");
+      }
       retryWordEdit = run;
       saveFailures.set("CustomWords", { value: "", reason: String(error || "") });
       saveMessage = "";
@@ -2082,10 +2256,13 @@ async function start() {
       invoke<Settings>("load_settings"),
       reloadCustomWords(),
       invoke<StatsReport>("load_stats"),
-      invoke<{ networkAllowed: boolean }>("network_policy"),
+      invoke<{ networkAllowed: boolean; offlineReason: "system" | "user" | null }>("network_policy"),
       invoke<Settings>("default_settings"),
     ]);
-    networkAllowed = policyResult.status === "fulfilled" && policyResult.value.networkAllowed;
+    if (policyResult.status === "fulfilled") {
+      networkAllowed = policyResult.value.networkAllowed;
+      offlineReason = policyResult.value.offlineReason ?? undefined;
+    }
     if (defaultsResult.status === "fulfilled") defaults = defaultsResult.value;
     if (settingsResult.status === "fulfilled") settings = settingsResult.value;
     else if (defaults) settings = structuredClone(defaults);

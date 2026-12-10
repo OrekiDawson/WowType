@@ -37,6 +37,7 @@
 #include "app_update.h"
 #include "config.h"
 #include "custom_words.h"
+#include "devlog_export.h"
 #include "json.h"
 #include "look.h"
 #include "stats_view.h"
@@ -2045,10 +2046,13 @@ void SettingsWindow::clearStats() {
 }
 
 void SettingsWindow::exportDevlog() {
-    // 换下来的旧文件（.1）在前，合成一个
     const std::wstring path = dataDir() + L"\\devlog.jsonl";
-    const std::string all = readFile(path + L".1").value_or("") + readFile(path).value_or("");
-    if (all.empty()) {
+    const auto absent = [](const std::wstring &name) {
+        if (GetFileAttributesW(name.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    };
+    if (absent(path) && absent(path + L".1")) {
         SetWindowTextW(status_, L"还没有打字记录（开发者模式开着、打过字才有）");
         return;
     }
@@ -2064,12 +2068,16 @@ void SettingsWindow::exportDevlog() {
     if (!GetSaveFileNameW(&save)) {
         return;
     }
-    if (!writeFile(file, all)) {
+    const auto result = exportDevlogFiles(path, file);
+    if (result.status == DevlogExportStatus::SourceDestination) {
+        SetWindowTextW(status_, L"导出路径不能是原始打字记录");
+    } else if (result.status == DevlogExportStatus::Empty) {
+        SetWindowTextW(status_, L"还没有打字记录（开发者模式开着、打过字才有）");
+    } else if (result.status != DevlogExportStatus::Success) {
         SetWindowTextW(status_, L"导出失败");
-        return;
+    } else {
+        SetWindowTextW(status_, (std::to_wstring(result.lines) + L" 条打字记录已保存（明文，别随手发给别人）").c_str());
     }
-    const auto count = std::count(all.begin(), all.end(), '\n');
-    SetWindowTextW(status_, (std::to_wstring(count) + L" 条打字记录已保存（明文，别随手发给别人）").c_str());
 }
 
 void SettingsWindow::clearDevlog() {

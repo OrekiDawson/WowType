@@ -18,6 +18,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use wowtype_platform_policy::NetworkPolicy;
+#[cfg(test)]
+use wowtype_platform_policy::OFFLINE_MODE_MESSAGE;
 
 use crate::crypto::{envelope_sender, DeviceId, GroupKeys, NONCE_LEN};
 use crate::lan::{self, Peers};
@@ -37,6 +40,7 @@ const IDLE_POLL: Duration = Duration::from_secs(60);
 /// 刚收到的内容外壳写进系统剪贴板以后会被当成「本机刚复制的」报回来：这么久以内认得出来、不往回发。
 const ECHO_WINDOW: Duration = Duration::from_secs(600);
 const TICK: Duration = Duration::from_millis(200);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -182,6 +186,10 @@ impl Default for Service {
 
 impl Service {
     pub fn new() -> Self {
+        Self::with_policy(NetworkPolicy::current)
+    }
+
+    fn with_policy(read_policy: impl Fn() -> NetworkPolicy + Send + Sync + 'static) -> Self {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner::default()),
             peers: Mutex::new(Peers::default()),
@@ -191,7 +199,7 @@ impl Service {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("wowtype-sync".to_string())
-                .spawn(move || manage(shared, inbox))
+                .spawn(move || manage(shared, inbox, read_policy))
                 .ok()
         };
         Self {
@@ -271,15 +279,21 @@ fn now_ms() -> u64 {
 /// 正在跑的一组线程。
 struct Run {
     stop: Arc<AtomicBool>,
-    canceller: Arc<Canceller>,
+    relay_cancel: Arc<Canceller>,
+    send_cancel: Arc<Canceller>,
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Run {
     fn stop(self, shared: &Shared) {
         self.stop.store(true, Ordering::SeqCst);
-        self.canceller.cancel();
-        shared.inner.lock().unwrap().outgoing = None;
+        self.relay_cancel.cancel();
+        self.send_cancel.cancel();
+        {
+            let mut inner = shared.inner.lock().unwrap();
+            inner.outgoing = None;
+            inner.pending.clear();
+        }
         for thread in self.threads {
             let _ = thread.join();
         }
@@ -293,47 +307,82 @@ fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn manage(shared: Arc<Shared>, inbox: Receiver<Command>) {
+fn manage(
+    shared: Arc<Shared>,
+    inbox: Receiver<Command>,
+    read_policy: impl Fn() -> NetworkPolicy + Send + Sync + 'static,
+) {
+    let read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync> = Arc::new(read_policy);
     let mut config: Option<Config> = None;
     let mut run: Option<Run> = None;
     let mut seen_stamp = None;
+    let mut seen_policy = NetworkPolicy::Allowed;
+    let mut last_refresh = Instant::now();
     loop {
-        let command = match inbox.recv_timeout(Duration::from_secs(2)) {
-            Ok(command) => Some(command),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(Command::Shutdown),
+        let timeout = if config.as_ref().is_some_and(|config| config.enabled) {
+            REFRESH_INTERVAL.saturating_sub(last_refresh.elapsed())
+        } else {
+            REFRESH_INTERVAL
         };
-        let restart = match command {
-            Some(Command::Shutdown) => {
+        let changed = match inbox.recv_timeout(timeout) {
+            Ok(Command::Configure(new)) => {
+                let changed = config.as_ref() != Some(&*new);
+                config = Some(*new);
+                changed
+            }
+            Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 if let Some(run) = run.take() {
                     run.stop(&shared);
                 }
                 return;
             }
-            Some(Command::Configure(new)) => {
-                let changed = config.as_ref() != Some(&*new);
-                config = Some(*new);
-                changed
-            }
-            // 设置界面配好对、取消配对：配对文件变了就照新的来
-            None => config
-                .as_ref()
-                .is_some_and(|c| c.enabled && stamp(&c.state_file) != seen_stamp),
+            Err(RecvTimeoutError::Timeout) => false,
         };
-        if !restart {
+
+        let Some(config) = config.as_ref() else { continue };
+        if !changed && (!config.enabled || last_refresh.elapsed() < REFRESH_INTERVAL) {
+            continue;
+        }
+        last_refresh = Instant::now();
+
+        // 配对文件和系统策略都在管理线程检查，离线时不读取配对文件或中转口令。
+        let policy = read_policy();
+        let current_stamp = if policy.allows_network() && config.enabled {
+            stamp(&config.state_file)
+        } else {
+            None
+        };
+        if !changed && policy == seen_policy && current_stamp == seen_stamp {
             continue;
         }
         if let Some(run) = run.take() {
             run.stop(&shared);
         }
-        let config = config.as_ref().expect("刚设置过");
-        seen_stamp = stamp(&config.state_file);
-        run = start(&shared, config);
+        // 等旧线程退出时策略可能又改了，重新启动前再核对一次。
+        seen_policy = read_policy();
+        if seen_policy.allows_network() {
+            // 停机期间设置窗口可能更新过配对文件，按即将读取的版本记账。
+            seen_stamp = config.enabled.then(|| stamp(&config.state_file)).flatten();
+            run = start(&shared, config, Arc::clone(&read_policy));
+        } else {
+            seen_stamp = None;
+            let mut inner = shared.inner.lock().unwrap();
+            inner.last_observed = None;
+            inner.pending.clear();
+            inner.status = Status {
+                error: seen_policy.offline_reason().map(str::to_owned),
+                ..Status::default()
+            };
+        }
     }
 }
 
 /// 照设置起线程。没打开、没配对时只更新状态。
-fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
+fn start(
+    shared: &Arc<Shared>,
+    config: &Config,
+    read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync>,
+) -> Option<Run> {
     let mut status = Status {
         enabled: config.enabled,
         lan: config.lan,
@@ -379,7 +428,8 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
     };
     let keys = GroupKeys::derive(&group_key);
     let stop = Arc::new(AtomicBool::new(false));
-    let canceller = Arc::new(Canceller::default());
+    let relay_cancel = Arc::new(Canceller::default());
+    let send_cancel = Arc::new(Canceller::default());
     let (outgoing, to_send) = channel::<String>();
     inner.outgoing = Some(outgoing);
     drop(inner);
@@ -390,6 +440,7 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
         device: state.device_id,
         name: config.device_name.clone(),
         stop: Arc::clone(&stop),
+        read_policy,
     });
     let mut threads = Vec::new();
     let mut spawn = |name: &str, body: Box<dyn FnOnce() + Send>| {
@@ -398,31 +449,28 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
         }
     };
     if config.lan {
-        match lan::bind_tcp(config.lan_port) {
-            Ok(listener) => {
-                let port = listener.local_addr().map_or(0, |a| a.port());
-                context.shared.inner.lock().unwrap().status.lan_port = port;
-                let ctx = Arc::clone(&context);
-                spawn(
-                    "wowtype-sync-lan-in",
-                    Box::new(move || accept_loop(&ctx, listener)),
-                );
-                let ctx = Arc::clone(&context);
-                let interval = config.beacon_interval;
-                let udp_port = config.lan_port;
-                let mut targets = lan::broadcast_targets(config.lan_port);
-                targets.extend(config.extra_targets.iter().copied());
-                spawn(
-                    "wowtype-sync-lan-find",
-                    Box::new(move || beacon_loop(&ctx, udp_port, port, interval, targets)),
-                );
-            }
-            Err(e) => context.lan_error(format!("局域网收信的端口打不开：{e}")),
-        }
+        let udp_port = config.lan_port;
+        let interval = config.beacon_interval;
+        let extra_targets = config.extra_targets.clone();
+        let (publish_port, wait_for_port) = channel();
+        let ctx = Arc::clone(&context);
+        spawn(
+            "wowtype-sync-lan-in",
+            Box::new(move || start_lan_listener(&ctx, udp_port, publish_port)),
+        );
+        let ctx = Arc::clone(&context);
+        spawn(
+            "wowtype-sync-lan-find",
+            Box::new(move || {
+                if let Ok(实际监听端口) = wait_for_port.recv() {
+                    beacon_loop(&ctx, udp_port, 实际监听端口, interval, extra_targets);
+                }
+            }),
+        );
     }
     if let Some(relay) = relay.clone() {
         let ctx = Arc::clone(&context);
-        let canceller = Arc::clone(&canceller);
+        let canceller = Arc::clone(&relay_cancel);
         spawn(
             "wowtype-sync-relay",
             Box::new(move || relay_loop(&ctx, relay, &canceller)),
@@ -430,14 +478,16 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
     }
     {
         let ctx = Arc::clone(&context);
+        let canceller = Arc::clone(&send_cancel);
         spawn(
             "wowtype-sync-send",
-            Box::new(move || send_loop(&ctx, to_send, relay)),
+            Box::new(move || send_loop(&ctx, to_send, relay, &canceller)),
         );
     }
     Some(Run {
         stop,
-        canceller,
+        relay_cancel,
+        send_cancel,
         threads,
     })
 }
@@ -449,11 +499,17 @@ struct Context {
     device: DeviceId,
     name: String,
     stop: Arc<AtomicBool>,
+    read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync>,
 }
 
 impl Context {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    // 发出网络操作时重新读取，管理线程的周期检查负责释放监听和中断在途请求。
+    fn network_allowed(&self) -> bool {
+        !self.stopped() && (self.read_policy)().allows_network()
     }
 
     fn lan_error(&self, why: String) {
@@ -524,7 +580,12 @@ impl Context {
     }
 }
 
-fn send_loop(ctx: &Context, to_send: Receiver<String>, relay: Option<Relay>) {
+fn send_loop(
+    ctx: &Context,
+    to_send: Receiver<String>,
+    relay: Option<Relay>,
+    canceller: &Canceller,
+) {
     loop {
         let text = match to_send.recv_timeout(TICK) {
             Ok(text) => text,
@@ -539,15 +600,20 @@ fn send_loop(ctx: &Context, to_send: Receiver<String>, relay: Option<Relay>) {
         // 先走局域网（马上到），再走中转服务（要起 curl，慢一点）
         let peers = ctx.shared.peers.lock().unwrap().alive();
         for addr in peers {
+            if !ctx.network_allowed() {
+                break;
+            }
             let _ = lan::send_frame(addr, &envelope);
         }
-        if let Some(relay) = &relay {
-            match relay.push(&ctx.keys.channel, &envelope) {
+        if let Some(relay) = relay.as_ref().filter(|_| ctx.network_allowed()) {
+            match relay.push_with_cancel(&ctx.keys.channel, &envelope, Some(canceller)) {
                 Ok(_) => ctx.relay_status(RelayStatus::Ok),
                 Err(e) => ctx.relay_status(RelayStatus::Error(e.to_string())),
             }
         }
-        ctx.shared.inner.lock().unwrap().status.sent += 1;
+        if ctx.network_allowed() {
+            ctx.shared.inner.lock().unwrap().status.sent += 1;
+        }
     }
 }
 
@@ -556,11 +622,19 @@ fn beacon_loop(
     udp_port: u16,
     tcp_port: u16,
     interval: Duration,
-    targets: Vec<SocketAddr>,
+    extra_targets: Vec<SocketAddr>,
 ) {
     // 发现用的端口是固定的，偶尔会被别的程序临时占着（浏览器给 DNS 查询随机挑端口时可能正好挑中）：
     // 绑不上先报出来，隔一会儿再试，绑上了把报错清掉
     let socket = loop {
+        if ctx.stopped() {
+            return;
+        }
+        // 短暂离线可能发生在管理线程两次采样之间，保留发现线程以便恢复绑定。
+        if !ctx.network_allowed() {
+            nap(ctx, TICK, false);
+            continue;
+        }
         match lan::bind_udp(udp_port) {
             Ok(socket) => {
                 ctx.shared.inner.lock().unwrap().status.lan_error = None;
@@ -576,12 +650,18 @@ fn beacon_loop(
         }
     };
     let _ = socket.set_read_timeout(Some(TICK));
+    // 等策略允许并绑定后再读取当前接口，恢复时使用新子网的广播地址。
+    let mut targets = lan::broadcast_targets(udp_port);
+    targets.extend(extra_targets);
     let beacon = lan::beacon(&ctx.keys, &ctx.device, tcp_port);
     let mut last_sent: Option<Instant> = None;
     let mut buffer = [0u8; 256];
     while !ctx.stopped() {
         if last_sent.map_or(true, |at| at.elapsed() >= interval) {
             for target in &targets {
+                if !ctx.network_allowed() {
+                    break;
+                }
                 let _ = socket.send_to(&beacon, target);
             }
             last_sent = Some(Instant::now());
@@ -598,11 +678,31 @@ fn beacon_loop(
                     known
                 };
                 // 新来的设备：马上回一条，不用等它听到我们下一次广播
-                if !known {
+                if !known && ctx.network_allowed() {
                     let _ = socket.send_to(&beacon, from);
                 }
             }
         }
+    }
+}
+
+fn start_lan_listener(ctx: &Arc<Context>, preferred_port: u16, publish_port: Sender<u16>) {
+    // 策略短暂拒绝时只等待局域网绑定，避免重置正在运行的中转接收游标。
+    while !ctx.stopped() {
+        if !ctx.network_allowed() {
+            nap(ctx, TICK, false);
+            continue;
+        }
+        match lan::bind_tcp(preferred_port) {
+            Ok(listener) => {
+                let port = listener.local_addr().map_or(0, |address| address.port());
+                ctx.shared.inner.lock().unwrap().status.lan_port = port;
+                let _ = publish_port.send(port);
+                accept_loop(ctx, listener);
+            }
+            Err(error) => ctx.lan_error(format!("局域网收信的端口打不开：{error}")),
+        }
+        return;
     }
 }
 
@@ -615,7 +715,7 @@ fn accept_loop(ctx: &Arc<Context>, listener: TcpListener) {
     while !ctx.stopped() {
         match listener.accept() {
             Ok((stream, _)) => {
-                if busy.load(Ordering::SeqCst) >= 8 {
+                if busy.load(Ordering::SeqCst) >= 8 || !ctx.network_allowed() {
                     continue;
                 }
                 busy.fetch_add(1, Ordering::SeqCst);
@@ -754,6 +854,147 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn offline_platform_does_not_load_saved_clipboard_network_configuration() {
+        let dir = Dir::new("offline-policy");
+        let mut config = device(&dir, "离线设备", [6u8; 32]);
+        std::fs::write(&config.state_file, "无效的配对文件").unwrap();
+        config.relay_url = "https://relay.invalid".into();
+        config.relay_key_file = Some(dir.0.join("relay.key"));
+
+        let service = Service::with_policy(|| NetworkPolicy::OfflineRequired);
+        service.configure(config);
+        let status = wait_for(|| {
+            let status = service.status();
+            status.error.is_some().then_some(status)
+        })
+        .expect("管理线程应报告离线限制");
+        assert_eq!(status.error.as_deref(), Some(OFFLINE_MODE_MESSAGE));
+        assert!(!status.enabled && !status.lan && !status.paired);
+        assert_eq!(status.lan_port, 0);
+        assert_eq!(status.relay, RelayStatus::Off);
+        service.shutdown();
+    }
+
+    #[test]
+    fn live_policy_change_stops_clipboard_discovery_without_reconfigure() {
+        let dir = Dir::new("offline-policy-live");
+        let config = device(&dir, "配对设备", [6u8; 32]);
+        let discovery_port = config.lan_port;
+        let offline = Arc::new(AtomicBool::new(false));
+        let read_offline = Arc::clone(&offline);
+        let service = Service::with_policy(move || {
+            if read_offline.load(Ordering::SeqCst) {
+                NetworkPolicy::OfflineRequired
+            } else {
+                NetworkPolicy::Allowed
+            }
+        });
+        service.configure(config);
+
+        let port = wait_for(|| {
+            let port = service.status().lan_port;
+            (port != 0).then_some(port)
+        }).expect("局域网收信应先启动");
+        assert!(std::net::TcpStream::connect(local(port)).is_ok());
+        wait_for(|| {
+            match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)) {
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Some(()),
+                _ => None,
+            }
+        }).expect("局域网广播监听应先启动");
+
+        offline.store(true, Ordering::SeqCst);
+        let status = wait_for(|| {
+            let status = service.status();
+            (status.error.as_deref() == Some(OFFLINE_MODE_MESSAGE)).then_some(status)
+        }).expect("管理线程应主动停止同步");
+        assert!(!status.enabled && !status.lan);
+        assert_eq!(status.lan_port, 0);
+        wait_for(|| {
+            std::net::TcpStream::connect_timeout(&local(port), TICK)
+                .is_err()
+                .then_some(())
+        }).expect("离线后 TCP 监听应关闭");
+        assert!(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)).is_ok());
+        assert!(!service.observe("离线后不发送"));
+        service.shutdown();
+    }
+
+    #[test]
+    fn lan_bind_recovers_without_discarding_received_clipboard() {
+        for (name, lan_thread) in [
+            ("tcp-bind", "wowtype-sync-lan-in"),
+            ("udp-bind", "wowtype-sync-lan-find"),
+        ] {
+            let dir = Dir::new(name);
+            let mut config = device(&dir, name, [6; 32]);
+            let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            receiver.set_nonblocking(true).unwrap();
+            config.extra_targets = vec![receiver.local_addr().unwrap()];
+            let 允许绑定 = Arc::new(AtomicBool::new(false));
+            let 检测到离线 = Arc::new(AtomicBool::new(false));
+            let policy_allows_bind = Arc::clone(&允许绑定);
+            let detected_offline = Arc::clone(&检测到离线);
+            let service = Service::with_policy(move || {
+                if thread::current().name() == Some(lan_thread)
+                    && !policy_allows_bind.load(Ordering::SeqCst)
+                {
+                    detected_offline.store(true, Ordering::SeqCst);
+                    NetworkPolicy::OfflineRequired
+                } else {
+                    NetworkPolicy::Allowed
+                }
+            });
+            service.configure(config);
+            wait_for(|| 检测到离线.load(Ordering::SeqCst).then_some(()))
+                .expect("应在绑定前检测到短暂离线");
+            let received = Received {
+                text: "等待交付的剪贴板内容".into(),
+                from: "中转设备".into(),
+            };
+            service.shared.inner.lock().unwrap().pending.push_back(received.clone());
+
+            允许绑定.store(true, Ordering::SeqCst);
+            let mut packet = [0; 256];
+            wait_for(|| receiver.recv_from(&mut packet).ok())
+                .expect("策略恢复后应收到 UDP 发现广播");
+            let port = service.status().lan_port;
+            assert_ne!(port, 0);
+            assert!(std::net::TcpStream::connect(local(port)).is_ok());
+            assert_eq!(service.poll(), Some(received));
+            service.shutdown();
+        }
+    }
+
+    #[test]
+    fn queued_clipboard_is_not_sent_when_policy_has_changed() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut peers = Peers::default();
+        peers.saw([7; crate::crypto::DEVICE_ID_LEN], listener.local_addr().unwrap());
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner::default()),
+            peers: Mutex::new(peers),
+        });
+        let ctx = Context {
+            shared: Arc::clone(&shared),
+            keys: GroupKeys::derive(&[6; 32]),
+            device: [6; crate::crypto::DEVICE_ID_LEN],
+            name: "离线设备".into(),
+            stop: Arc::new(AtomicBool::new(false)),
+            read_policy: Arc::new(|| NetworkPolicy::OfflineRequired),
+        };
+        let (sender, queue) = channel();
+        sender.send("不应传输的本地剪贴板".into()).unwrap();
+        drop(sender);
+
+        send_loop(&ctx, queue, None, &Canceller::default());
+
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(shared.inner.lock().unwrap().status.sent, 0);
     }
 
     fn local(port: u16) -> SocketAddr {
@@ -960,8 +1201,21 @@ mod tests {
             config.relay_key_file = Some(key_file.clone());
             config
         };
-        let (a, b) = (Service::new(), Service::new());
-        a.configure(make("公司"));
+        let 局域网就绪 = Arc::new(AtomicBool::new(false));
+        let allow_lan = Arc::clone(&局域网就绪);
+        let a = Service::with_policy(move || {
+            if thread::current().name() == Some("wowtype-sync-lan-in")
+                && !allow_lan.load(Ordering::SeqCst)
+            {
+                NetworkPolicy::OfflineRequired
+            } else {
+                NetworkPolicy::Allowed
+            }
+        });
+        let b = Service::new();
+        let mut config_a = make("公司");
+        config_a.lan = true;
+        a.configure(config_a);
         b.configure(make("家里"));
         a.touch();
         b.touch();
@@ -993,6 +1247,23 @@ mod tests {
         let needle = "经中转服务过去的".as_bytes();
         assert!(!stored[0].windows(needle.len()).any(|w| w == needle));
         assert!(!stored[0].windows(6).any(|w| w == "公司".as_bytes()));
+
+        // 局域网仍在等待，已建立游标的中转接收保持运行。
+        assert_eq!(a.status().lan_port, 0);
+        assert!(!b.observe("返程基准"));
+        assert!(b.observe("局域网恢复前从中转收到的"));
+        wait_for(|| (a.status().received == 1).then_some(()))
+            .expect("局域网监听恢复前应保留中转接收");
+        局域网就绪.store(true, Ordering::SeqCst);
+        wait_for(|| (a.status().lan_port != 0).then_some(()))
+            .expect("应恢复局域网 TCP 监听");
+        assert_eq!(
+            a.poll(),
+            Some(Received {
+                text: "局域网恢复前从中转收到的".into(),
+                from: "家里".into(),
+            })
+        );
 
         // 口令不对：报出来
         let wrong_key = dir.0.join("wrong.key");
