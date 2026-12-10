@@ -23,6 +23,14 @@
 - 社区及普通 Linux 保留正常更新、翻译、跨设备同步和远程备份能力及原默认开关。在已识别商业版和有管理员标记的场景中，验证旧配置、手动与后台入口在 DNS、IP 回环、局域网、公网、服务监听及启动网络子进程前被拒绝，正常的输入、词库、Unix Socket、D-Bus、Wayland、X11 本地 IPC 可用。通过系统调用追踪等有效观测检验真实路径。
 - 样本／单测、发行包提取、模拟标识的隔离环境、容器、真实镜像启动、真实桌面分开记证。缺少授权镜像、桌面或适用安装包时记录 BLOCKED 或 NOT RUN，注明待补的证据。按需求选真实代表组合，避免对无关系统重复运行。
 
+## 输入法与桌面协议兼容
+
+- Linux 的宿主生态覆盖 KDE Plasma、GNOME、Xfce、Cinnamon、LXQt、Deepin DDE 和 UKUI 的 GTK 与 Qt 应用。按实际会话及应用后端验证原生 Wayland、X11/XIM 与 XWayland，优先原生 Wayland；必要时提供应用级兼容路径。安装器与 WowType 不默认强制 X11，不擅改系统输入法、全局环境变量、浏览器参数或桌面会话。参考 [Fcitx 官方 Wayland 说明](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)。
+- Fcitx5 按现有 Linux 插件交付。IBus、Fcitx4 是各自独立的兼容目标，按实际已有接入、桌面配置及互操作范围验证。缺少对应接入时注明未支持或待适配，不能用 Fcitx5 包装为通过。Windows 使用原生 TSF，验证适用的 IMM32 客户端互操作以及与微软拼音、第三方输入法共存切换。macOS 使用 InputMethodKit，验证系统和第三方输入源、切换及作用域。Android 与 Web 界面若随既有路线交付，分别验证系统 IME、软键盘 Insets、输入区滚动，以及浏览器实际组合事件。
+- Linux 正式代表矩阵至少包含 KDE Plasma 原生 Wayland、KDE Plasma X11、GNOME Wayland。记录 Fcitx5、IBus 及适用的 Fcitx4、GTK、Qt、WebKitGTK／Chromium 的版本和实际输入通道。另核对宿主支持的 XWayland 与 X11/XIM。Chromium 系浏览器和 Electron 的原生 Wayland、XWayland 分开验证，包含输入预编辑、候选定位、上屏和切换焦点。Windows 11 和 macOS 也按实际使用路径分别验收。
+- 输入交互至少覆盖拼音预编辑、Enter 确认、候选数字、空格、方向键、Esc、撤销、中英文与输入源切换、简体与繁体、Unicode、生僻字、Emoji、光标、选区和多行编辑。日语、韩语组字通过系统输入源或真实可用方式验证共存，按实际产品能力记录输入方案。验收包含密码框等实际敏感场景的现有能力门禁、高 DPI、分数缩放和跨显示器候选位置。
+- 真实桌面验收由操作者使用目标系统中的实际输入法、输入真实预编辑并选择候选。WSLg 可用于开发验证，直接注入文本、模拟按键、单测、无头窗口、容器和静态截图各自作为辅助证据。记录版本、提交、宿主、窗口协议、输入法、应用、DPI 及实测动作，不以其中任一种辅助证据标记完整输入通过。
+
 ## 独立交付条目
 
 | 待建 Issue | 交付条件 |
