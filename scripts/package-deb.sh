@@ -164,6 +164,10 @@ engine)
   for f in lexicon.tsv english.txt words.lm wubi86.tsv; do
     install -Dm644 "$data/$f" "$stage/usr/share/wowtype/$f"
   done
+  # 只有明确面向强制离线部署的包附带标记，共用社区发行包保持默认联网。
+  if [[ "${WOWTYPE_PACKAGE_FORCE_OFFLINE:-0}" == 1 ]]; then
+    install -m644 /dev/null "$stage/usr/share/wowtype/offline-required"
+  fi
   # 整句增强模型（WowType 自己训的 nnlm.bin，CC BY-SA 4.0）：make-data.sh 下载到了才有，没有就不带
   if [[ -f "$data/nnlm.bin" ]]; then
     install -Dm644 "$data/nnlm.bin" "$stage/usr/share/wowtype/nnlm.bin"

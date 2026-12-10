@@ -614,6 +614,33 @@ jobs:
           wowtype-check --lexicon /usr/share/wowtype/lexicon.tsv --s2t /usr/share/wowtype/s2t.tsv
           # 跨设备复制粘贴的配对工具装上了、起得来
           wowtype-sync status --state /tmp/wowtype-sync-smoke.json | grep -q '"paired":false'
+          test ! -e /usr/share/wowtype/offline-required
+          wowtype-check --network-policy
+          if [[ '${{ matrix.distro }}' == deepin25 ]]; then
+            (
+              export XDG_CONFIG_HOME="$(mktemp -d)"
+              wowtype-check --set-offline-mode on
+              offline=0
+              mode="$(wowtype-check --network-policy)" || offline=$?
+              test "$offline" -eq 1
+              test "$mode" = user_offline
+              wowtype-check --set-offline-mode off
+              wowtype-check --network-policy
+              trap 'rm -f /etc/wowtype/offline-required' EXIT
+              install -Dm644 /dev/null /etc/wowtype/offline-required
+              offline=0
+              mode="$(wowtype-check --network-policy)" || offline=$?
+              test "$offline" -eq 1
+              test "$mode" = forced_offline
+              denied=0
+              wowtype-check --set-offline-mode off || denied=$?
+              test "$denied" -eq 1
+              denied=0
+              wowtype-sync ping --relay https://example.invalid >/tmp/wowtype-sync-offline.txt || denied=$?
+              test "$denied" -eq 1
+              grep -Fq '强制离线' /tmp/wowtype-sync-offline.txt
+            )
+          fi
           wowtype-show --lexicon /usr/share/wowtype/lexicon.tsv nihao | tee /tmp/show.txt
           grep -q '1\.你好' /tmp/show.txt
           # 设置界面：能 import GTK 4 / libadwaita，拼音整理逻辑正确
