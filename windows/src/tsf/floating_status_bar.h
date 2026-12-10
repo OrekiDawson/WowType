@@ -41,6 +41,7 @@ private:
     void place();
     void readSavedPosition();
     void refreshVisibility();
+    void hideWindow();
     void drawButton(const DRAWITEMSTRUCT &item);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK windowProc(HWND, UINT, WPARAM, LPARAM);

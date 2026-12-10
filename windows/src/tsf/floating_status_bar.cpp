@@ -198,12 +198,17 @@ void FloatingStatusBar::hide() {
     target_ = nullptr;
     targetMonitor_ = nullptr;
     if (hwnd_) {
-        if (dragging_ && GetCapture() == hwnd_) {
-            ReleaseCapture();
-        }
         KillTimer(hwnd_, kVisibilityTimer);
-        ShowWindow(hwnd_, SW_HIDE);
+        hideWindow();
     }
+}
+
+void FloatingStatusBar::hideWindow() {
+    const HWND captured = GetCapture();
+    if (captured && (captured == hwnd_ || IsChild(hwnd_, captured))) {
+        ReleaseCapture();
+    }
+    ShowWindow(hwnd_, SW_HIDE);
 }
 
 bool FloatingStatusBar::hasSavedPosition() { return loadPosition().has_value(); }
@@ -299,8 +304,10 @@ void FloatingStatusBar::refreshVisibility() {
         place();
     }
     const bool visible = !hideFullscreen_ || !fullscreen(target_, monitor);
-    if (visible != (IsWindowVisible(hwnd_) != FALSE)) {
-        ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (visible && !IsWindowVisible(hwnd_)) {
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    } else if (!visible && IsWindowVisible(hwnd_)) {
+        hideWindow();
     }
 }
 
