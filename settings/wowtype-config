@@ -223,10 +223,14 @@ GUI_FONT_DIR = "@CMAKE_INSTALL_FULL_DATADIR@/wowtype/fonts"
 def load_gui_fonts():
     """仅将随包字体注册到此进程的 Fontconfig 配置。"""
     program = os.path.dirname(os.path.realpath(__file__))
-    development_fonts = os.path.realpath(os.path.join(program, "..", "assets", "fonts"))
-    directory = development_fonts if os.path.isdir(development_fonts) else GUI_FONT_DIR
-    if directory.startswith("@"):
-        directory = os.path.realpath(os.path.join(program, "..", "share", "wowtype", "fonts"))
+    candidates = (
+        os.path.join(program, "..", "share", "wowtype", "fonts"),
+        GUI_FONT_DIR,
+        os.path.join(program, "..", "assets", "fonts"),
+    )
+    directory = next((path for path in candidates if os.path.isdir(path)), None)
+    if directory is None:
+        return
     try:
         fontconfig = ctypes.CDLL("libfontconfig.so.1")
         fontconfig.FcConfigGetCurrent.argtypes = []
