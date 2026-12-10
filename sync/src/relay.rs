@@ -150,6 +150,8 @@ impl Relay {
         max_time: u64,
         canceller: Option<&Canceller>,
     ) -> Result<(u16, String), RelayError> {
+        wowtype_platform_policy::ensure_network_allowed()
+            .map_err(|e| RelayError::Network(e.to_string()))?;
         if canceller.is_some_and(Canceller::is_cancelled) {
             return Err(RelayError::Cancelled);
         }
@@ -240,12 +242,21 @@ impl Relay {
 
     /// 发一个信封。
     pub fn push(&self, channel: &str, envelope: &[u8]) -> Result<u64, RelayError> {
+        self.push_with_cancel(channel, envelope, None)
+    }
+
+    pub(crate) fn push_with_cancel(
+        &self,
+        channel: &str,
+        envelope: &[u8],
+        canceller: Option<&Canceller>,
+    ) -> Result<u64, RelayError> {
         let reply = self.json(
             "POST",
             &format!("/v1/c/{channel}"),
             Some(&b64_encode(envelope)),
             20,
-            None,
+            canceller,
         )?;
         reply
             .get("seq")
@@ -533,6 +544,53 @@ mod tests {
         assert_eq!((seq, items), (3, vec![b"pushed".to_vec()]));
         assert!(started.elapsed() < Duration::from_secs(10));
         later.join().unwrap();
+    }
+
+    #[test]
+    fn in_flight_upload_can_be_cancelled() {
+        use std::net::{Ipv4Addr, TcpListener};
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        if !Command::new("curl")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            eprintln!("跳过中转发送取消测试：需要 curl");
+            return;
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let relay = Relay::new(&format!("http://{}", listener.local_addr().unwrap()), "t").unwrap();
+        let canceller = Arc::new(Canceller::default());
+        let upload_canceller = Arc::clone(&canceller);
+        let upload = std::thread::spawn(move || {
+            relay.push_with_cancel(CHANNEL, b"test envelope", Some(&upload_canceller))
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let stalled = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        canceller.cancel();
+                        panic!("curl 未连接本地中转服务测试夹具");
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(error) => panic!("无法接受本地连接：{error}"),
+            }
+        };
+
+        // 接受连接但不响应，实际中断已经启动的上传子进程。
+        let cancelled_at = Instant::now();
+        canceller.cancel();
+        assert_eq!(upload.join().unwrap(), Err(RelayError::Cancelled));
+        assert!(cancelled_at.elapsed() < Duration::from_secs(5));
+        drop(stalled);
     }
 
     #[test]

@@ -214,6 +214,8 @@
   "page.translate.title": "互譯",
   "page.translate.description": "設定互譯語言和使用方式。",
   "network.offlineNotice": "此系統僅允許離線使用 WowType，線上互譯和更新檢查無法使用。",
+  "network.userOffline": "已開啟離線模式，連線功能無法使用。",
+  "network.policyUnavailable": "無法確認連線策略，連線功能已暫停。",
   "network.settingPaused": "此系統暫不使用此功能。已儲存的開啟狀態仍可關閉。",
   "switch.translate": "互譯",
   "field.translateTarget": "目標語言",

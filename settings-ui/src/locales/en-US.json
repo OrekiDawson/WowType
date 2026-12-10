@@ -214,6 +214,8 @@
   "page.translate.title": "Translation",
   "page.translate.description": "Choose the target language and translation behavior.",
   "network.offlineNotice": "WowType runs offline on this system. Online translation and update checks are unavailable.",
+  "network.userOffline": "Offline mode is on. Network features are unavailable.",
+  "network.policyUnavailable": "WowType could not verify network access. Network features are paused.",
   "network.settingPaused": "This feature is paused on this system. You can still turn off the saved setting.",
   "switch.translate": "Translation",
   "field.translateTarget": "Target language",

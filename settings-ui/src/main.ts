@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { canonicalTag, languageEntryLabel, languageOptionNames, messagesFor, systemLocale } from "./locale";
 import configSpec from "../../spec/config.json";
 import { formatShortcut } from "./key-display";
+import { 输入法按键 } from "./input-method";
 import "./styles.css";
 
 type Settings = {
@@ -40,6 +41,60 @@ type StatsReport = { enabled: boolean; days: Array<{date:string;chars:number;act
 type SettingsPage = "general" | "candidates" | "input" | "appearance" | "shortcuts" | "tools" | "words" | "personalData" | "update";
 
 const root = document.querySelector<HTMLElement>("#app")!;
+let 组字输入框: EventTarget | null = null;
+let 组字后刷新 = false;
+let 候选确认按键 = false;
+let 待清理词条草稿: (() => boolean) | undefined;
+
+function 输入法处理(event: KeyboardEvent) {
+  return (组字输入框 !== null && event.target === 组字输入框) || 输入法按键(event);
+}
+
+function 清理已保存词条草稿() {
+  if (组字输入框 instanceof HTMLInputElement && 组字输入框.form?.matches(".word-form")) return false;
+  const 清理 = 待清理词条草稿;
+  待清理词条草稿 = undefined;
+  return 清理?.() ?? false;
+}
+
+document.addEventListener("compositionstart", event => {
+  组字输入框 = event.target;
+}, true);
+
+function 结束组字(event: Event) {
+  if (event.target !== 组字输入框) return;
+  组字输入框 = null;
+  const 需要刷新 = 组字后刷新;
+  组字后刷新 = false;
+  if (!需要刷新 && !待清理词条草稿) return;
+  // 等浏览器处理最终的输入值及选区，再清理草稿或刷新设置。
+  requestAnimationFrame(() => {
+    清理已保存词条草稿();
+    if (需要刷新) render();
+  });
+}
+document.addEventListener("compositionend", 结束组字, true);
+document.addEventListener("focusout", event => {
+  候选确认按键 = false;
+  结束组字(event);
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter") {
+    if (!event.repeat || 输入法处理(event)) 候选确认按键 = 输入法处理(event);
+  }
+}, true);
+document.addEventListener("keyup", event => {
+  if (event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter") 候选确认按键 = false;
+}, true);
+document.addEventListener("pointerdown", () => { 候选确认按键 = false; }, true);
+// 快捷键录入和确认对话框挂在设置根节点之外，同样拦截候选确认触发的提交。
+document.addEventListener("submit", event => {
+  if (组字输入框 !== null || 候选确认按键) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+
 const MAX_CUSTOM_WORD_IMPORT_BYTES = 80 * 1024 * 1024;
 const CUSTOM_WORD_BACKUP_HEADER = "# WowType custom words: code<TAB>word[<TAB>frequency]";
 const DEFAULT_LANGUAGE = "system";
@@ -54,6 +109,7 @@ let text = messagesFor(locale);
 let settings: Settings;
 let defaults: Settings | undefined;
 let networkAllowed = false;
+let offlineReason: "system" | "user" | undefined;
 let pending = new Set<string>();
 let currentPage: SettingsPage = "general";
 const pageOffsets = new Map<SettingsPage, number>();
@@ -266,6 +322,7 @@ root.addEventListener("click", (event) => {
 });
 
 root.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || 输入法处理(event)) return;
   const result = (event.target as HTMLElement).closest<HTMLButtonElement>(".search-result");
   if (result && ["ArrowDown", "ArrowUp"].includes(event.key)) {
     const results = [...root.querySelectorAll<HTMLButtonElement>(".search-result")];
@@ -323,6 +380,7 @@ document.addEventListener("pointerdown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || 输入法处理(event)) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
     event.preventDefault();
     root.querySelector<HTMLInputElement>("#settings-search")?.focus();
@@ -557,6 +615,11 @@ function renderStatus() {
 const networkSettingKeys = ["Translate", "TranslateTarget", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 const networkToggleKeys = ["Translate", "TranslateFormal", "TranslateOneShot", "CheckUpdate", "BetaUpdates"];
 function isNetworkSetting(key: string) { return networkToggleKeys.includes(key); }
+
+function offlineNotice(systemMessage: string) {
+  return t(offlineReason === "system" ? systemMessage
+    : offlineReason === "user" ? "network.userOffline" : "network.policyUnavailable");
+}
 
 function resetValue(key: string) {
   if (key === "locale") return manualLanguage === DEFAULT_LANGUAGE ? undefined : DEFAULT_LANGUAGE;
@@ -882,7 +945,7 @@ function recordShortcut(key: string, trigger: HTMLButtonElement) {
     capture.focus();
   });
   capture.addEventListener("keydown", event => {
-    if (event.key === "Tab" || event.key === "Escape" || event.repeat || event.isComposing) return;
+    if (event.key === "Tab" || event.key === "Escape" || event.repeat || 输入法处理(event)) return;
     event.preventDefault();
     event.stopPropagation();
     if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
@@ -1082,7 +1145,7 @@ function updatePage() {
   const checking = updateState.kind === "checking";
   const result = updateState.kind === "checked" ? updateState.result : undefined;
   const channel = result && t(result.prerelease ? "update.prerelease" : "update.stable");
-  const feedback = !networkAllowed ? t("update.offline")
+  const feedback = !networkAllowed ? offlineNotice("update.offline")
     : checking ? t("update.checking")
     : updateState.kind === "error" ? t("update.checkFailed")
     : result?.newer ? t("update.available").replace("{version}", result.latest).replace("{channel}", channel ?? "")
@@ -1198,7 +1261,7 @@ function translatePage() {
   const names = new Intl.DisplayNames([locale], { type: "language" });
   const languages: Array<[string, string]> = ["en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "th", "id", "ar"].map((code) => [code, names.of(code) ?? code]);
   return `<section class="card" aria-label="${t("page.translate.title")}">
-    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${t("network.offlineNotice")}</p>`}
+    ${networkAllowed ? "" : `<p class="row-help offline-policy" role="status">${offlineNotice("network.offlineNotice")}</p>`}
     ${switchRow("Translate", "switch.translate", settings.translate)}
     ${selectRow("TranslateTarget", "field.translateTarget", "help.translateTarget", languages, settings.translateTarget)}
     ${switchRow("TranslateFormal", "switch.translateFormal", settings.translateFormal)}
@@ -1338,7 +1401,7 @@ function bindWindowsWordList(list: HTMLElement) {
     select(Number(row.dataset.wordIndex));
   });
   list.addEventListener("keydown", event => {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (输入法处理(event) || event.altKey || event.ctrlKey || event.metaKey) return;
     const page = Math.max(1, Math.floor(list.clientHeight / windowsWordRowHeight));
     const selectedIndex = windowsWordSelection;
     const index = Math.max(0, selectedIndex);
@@ -1499,6 +1562,10 @@ function navigate(page: SettingsPage, setting?: string) {
 }
 
 function render() {
+  if (组字输入框 instanceof Node && root.contains(组字输入框)) {
+    组字后刷新 = true;
+    return;
+  }
   const outgoing = root.querySelector<HTMLElement>(".content[data-current-page]");
   if (outgoing) pageOffsets.set(outgoing.dataset.currentPage as SettingsPage, outgoing.scrollTop);
   const oldActive = outgoing?.dataset.currentPage === currentPage && document.activeElement instanceof HTMLInputElement
@@ -1677,6 +1744,7 @@ function bind() {
     search.setAttribute("aria-expanded", String(Boolean(searchQuery.trim())));
   });
   search.addEventListener("keydown", (event) => {
+    if (输入法处理(event)) return;
     if (event.key === "ArrowDown") {
       root.querySelector<HTMLButtonElement>(".search-result")?.focus();
       event.preventDefault();
@@ -1701,7 +1769,7 @@ function bind() {
     if (navigationOpen) root.querySelector<HTMLButtonElement>(".nav-item[aria-current]")?.focus();
   });
   root.querySelector<HTMLElement>("#settings-navigation")?.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || !navigationOpen) return;
+    if (event.key !== "Escape" || !navigationOpen || 输入法处理(event)) return;
     root.querySelector<HTMLButtonElement>("#toggle-navigation")?.click();
     root.querySelector<HTMLButtonElement>("#toggle-navigation")?.focus();
   });
@@ -1775,7 +1843,7 @@ function bind() {
       commitNumber(key, value);
     });
     input.addEventListener("keydown", event => {
-      if (event.isComposing) return;
+      if (输入法处理(event)) return;
       if (event.key === "Enter") input.blur();
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
@@ -1816,7 +1884,7 @@ function bind() {
   });
   root.querySelector<HTMLFormElement>(".word-form")?.addEventListener("submit", event => {
     event.preventDefault();
-    if (pending.has("CustomWords") || retryWordEdit) return;
+    if (pending.has("CustomWords") || retryWordEdit || 清理已保存词条草稿()) return;
     const word = newWordDraft.trim();
     const code = newCodeDraft.trim();
     if (!word || /[\t\r\n]/.test(word) || /[\t\r\n]/.test(code)) {
@@ -1825,15 +1893,19 @@ function bind() {
     }
     wordEditStatus("");
     void editWords({ kind: "add", word, code }, () => {
-      if (newWordDraft.trim() !== word || newCodeDraft.trim() !== code) return;
-      newWordDraft = ""; newCodeDraft = "";
-      const wordInput = root.querySelector<HTMLInputElement>("#new-word");
-      const codeInput = root.querySelector<HTMLInputElement>("#new-code");
-      if (wordInput && codeInput) {
-        wordInput.value = "";
-        codeInput.value = "";
-        if (event.target instanceof HTMLElement && event.target.contains(document.activeElement)) wordInput.focus();
-      }
+      待清理词条草稿 = () => {
+        if (newWordDraft.trim() !== word || newCodeDraft.trim() !== code) return false;
+        newWordDraft = ""; newCodeDraft = "";
+        const wordInput = root.querySelector<HTMLInputElement>("#new-word");
+        const codeInput = root.querySelector<HTMLInputElement>("#new-code");
+        if (wordInput && codeInput) {
+          wordInput.value = "";
+          codeInput.value = "";
+          if (event.target instanceof HTMLElement && event.target.contains(document.activeElement)) wordInput.focus();
+        }
+        return true;
+      };
+      清理已保存词条草稿();
     });
   });
   bindDictionarySourceActions();
@@ -2110,10 +2182,13 @@ async function start() {
       invoke<Settings>("load_settings"),
       reloadCustomWords(),
       invoke<StatsReport>("load_stats"),
-      invoke<{ networkAllowed: boolean }>("network_policy"),
+      invoke<{ networkAllowed: boolean; offlineReason: "system" | "user" | null }>("network_policy"),
       invoke<Settings>("default_settings"),
     ]);
-    networkAllowed = policyResult.status === "fulfilled" && policyResult.value.networkAllowed;
+    if (policyResult.status === "fulfilled") {
+      networkAllowed = policyResult.value.networkAllowed;
+      offlineReason = policyResult.value.offlineReason ?? undefined;
+    }
     if (defaultsResult.status === "fulfilled") defaults = defaultsResult.value;
     if (settingsResult.status === "fulfilled") settings = settingsResult.value;
     else if (defaults) settings = structuredClone(defaults);
