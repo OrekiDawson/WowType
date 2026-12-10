@@ -47,7 +47,10 @@ impl NetworkPolicy {
         fallback: Option<&str>,
         recognized_vendor_marker: bool,
     ) -> Self {
-        if primary.or(fallback).is_some_and(requires_offline_from_os_release)
+        if primary
+            .filter(|contents| release_id(contents).is_some())
+            .or(fallback)
+            .is_some_and(requires_offline_from_os_release)
             || recognized_vendor_marker
         {
             Self::OfflineRequired
@@ -63,7 +66,7 @@ impl NetworkPolicy {
         has_marker: impl FnOnce() -> bool,
     ) -> Self {
         let primary = read("/etc/os-release");
-        let fallback = if primary.is_none() {
+        let fallback = if primary.as_deref().and_then(release_id).is_none() {
             read("/usr/lib/os-release")
         } else {
             None
@@ -95,9 +98,9 @@ impl std::error::Error for OfflineMode {}
 /// Uses exact distro IDs; ID_LIKE is intentionally ignored because Ubuntu,
 /// Debian, and Fedora derivatives must not be blocked by an ancestor ID.
 pub fn requires_offline_from_os_release(contents: &str) -> bool {
-    let id = value(contents, "ID")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let Some(id) = release_id(contents) else {
+        return false;
+    };
     matches!(
         id.as_str(),
         "uos"
@@ -110,6 +113,16 @@ pub fn requires_offline_from_os_release(contents: &str) -> bool {
             | "ubuntukylin"
             | "ubuntu-kylin"
     ) || (id == "ubuntu" && is_ubuntu_kylin(contents))
+}
+
+fn release_id(contents: &str) -> Option<String> {
+    value(contents, "ID")
+        .filter(|id| {
+            !id.is_empty() && id.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+            })
+        })
+        .map(|id| id.to_ascii_lowercase())
 }
 
 fn is_ubuntu_kylin(contents: &str) -> bool {
@@ -251,6 +264,20 @@ mod tests {
             NetworkPolicy::OfflineRequired,
             "recognized vendor markers still apply when the readable fallback ID is unknown"
         );
+    }
+
+    #[test]
+    fn invalid_etc_release_id_does_not_mask_the_vendor_release() {
+        for contents in ["", "NAME=Linux\n", "ID=\n", "ID=broken id\n"] {
+            assert_eq!(
+                NetworkPolicy::from_os_release_reader(
+                    |path| Some(if path == "/etc/os-release" { contents } else { "ID=deepin\n" }.to_owned()),
+                    || false
+                ),
+                NetworkPolicy::OfflineRequired,
+                "{contents:?}"
+            );
+        }
     }
 
     #[test]

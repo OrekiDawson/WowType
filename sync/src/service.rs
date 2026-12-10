@@ -187,7 +187,7 @@ impl Service {
         Self::with_policy(NetworkPolicy::current)
     }
 
-    fn with_policy(read_policy: impl Fn() -> NetworkPolicy + Send + 'static) -> Self {
+    fn with_policy(read_policy: impl Fn() -> NetworkPolicy + Send + Sync + 'static) -> Self {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner::default()),
             peers: Mutex::new(Peers::default()),
@@ -308,8 +308,9 @@ fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
 fn manage(
     shared: Arc<Shared>,
     inbox: Receiver<Command>,
-    read_policy: impl Fn() -> NetworkPolicy,
+    read_policy: impl Fn() -> NetworkPolicy + Send + Sync + 'static,
 ) {
+    let read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync> = Arc::new(read_policy);
     let mut config: Option<Config> = None;
     let mut run: Option<Run> = None;
     let mut seen_stamp = None;
@@ -357,9 +358,10 @@ fn manage(
         }
         // 等旧线程退出时策略可能又改了，重新启动前再核对一次。
         seen_policy = read_policy();
-        seen_stamp = current_stamp;
         if seen_policy.allows_network() {
-            run = start(&shared, config);
+            // 停机期间设置窗口可能更新过配对文件，按即将读取的版本记账。
+            seen_stamp = config.enabled.then(|| stamp(&config.state_file)).flatten();
+            run = start(&shared, config, Arc::clone(&read_policy));
         } else {
             seen_stamp = None;
             let mut inner = shared.inner.lock().unwrap();
@@ -374,7 +376,11 @@ fn manage(
 }
 
 /// 照设置起线程。没打开、没配对时只更新状态。
-fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
+fn start(
+    shared: &Arc<Shared>,
+    config: &Config,
+    read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync>,
+) -> Option<Run> {
     let mut status = Status {
         enabled: config.enabled,
         lan: config.lan,
@@ -432,6 +438,7 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
         device: state.device_id,
         name: config.device_name.clone(),
         stop: Arc::clone(&stop),
+        read_policy,
     });
     let mut threads = Vec::new();
     let mut spawn = |name: &str, body: Box<dyn FnOnce() + Send>| {
@@ -439,7 +446,7 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
             threads.push(handle);
         }
     };
-    if config.lan {
+    if config.lan && context.network_allowed() {
         match lan::bind_tcp(config.lan_port) {
             Ok(listener) => {
                 let port = listener.local_addr().map_or(0, |a| a.port());
@@ -493,11 +500,17 @@ struct Context {
     device: DeviceId,
     name: String,
     stop: Arc<AtomicBool>,
+    read_policy: Arc<dyn Fn() -> NetworkPolicy + Send + Sync>,
 }
 
 impl Context {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    // 发出网络操作时重新读取，管理线程的周期检查负责释放监听和中断在途请求。
+    fn network_allowed(&self) -> bool {
+        !self.stopped() && (self.read_policy)().allows_network()
     }
 
     fn lan_error(&self, why: String) {
@@ -588,18 +601,18 @@ fn send_loop(
         // 先走局域网（马上到），再走中转服务（要起 curl，慢一点）
         let peers = ctx.shared.peers.lock().unwrap().alive();
         for addr in peers {
-            if ctx.stopped() {
-                return;
+            if !ctx.network_allowed() {
+                break;
             }
             let _ = lan::send_frame(addr, &envelope);
         }
-        if let Some(relay) = &relay {
+        if let Some(relay) = relay.as_ref().filter(|_| ctx.network_allowed()) {
             match relay.push_with_cancel(&ctx.keys.channel, &envelope, Some(canceller)) {
                 Ok(_) => ctx.relay_status(RelayStatus::Ok),
                 Err(e) => ctx.relay_status(RelayStatus::Error(e.to_string())),
             }
         }
-        if !ctx.stopped() {
+        if ctx.network_allowed() {
             ctx.shared.inner.lock().unwrap().status.sent += 1;
         }
     }
@@ -615,6 +628,9 @@ fn beacon_loop(
     // 发现用的端口是固定的，偶尔会被别的程序临时占着（浏览器给 DNS 查询随机挑端口时可能正好挑中）：
     // 绑不上先报出来，隔一会儿再试，绑上了把报错清掉
     let socket = loop {
+        if !ctx.network_allowed() {
+            return;
+        }
         match lan::bind_udp(udp_port) {
             Ok(socket) => {
                 ctx.shared.inner.lock().unwrap().status.lan_error = None;
@@ -636,6 +652,9 @@ fn beacon_loop(
     while !ctx.stopped() {
         if last_sent.map_or(true, |at| at.elapsed() >= interval) {
             for target in &targets {
+                if !ctx.network_allowed() {
+                    break;
+                }
                 let _ = socket.send_to(&beacon, target);
             }
             last_sent = Some(Instant::now());
@@ -652,7 +671,7 @@ fn beacon_loop(
                     known
                 };
                 // 新来的设备：马上回一条，不用等它听到我们下一次广播
-                if !known {
+                if !known && ctx.network_allowed() {
                     let _ = socket.send_to(&beacon, from);
                 }
             }
@@ -669,6 +688,9 @@ fn accept_loop(ctx: &Arc<Context>, listener: TcpListener) {
     while !ctx.stopped() {
         match listener.accept() {
             Ok((stream, _)) => {
+                if !ctx.network_allowed() {
+                    continue;
+                }
                 if busy.load(Ordering::SeqCst) >= 8 {
                     continue;
                 }
@@ -867,10 +889,42 @@ mod tests {
         }).expect("管理线程应主动停止同步");
         assert!(!status.enabled && !status.lan);
         assert_eq!(status.lan_port, 0);
-        assert!(std::net::TcpStream::connect_timeout(&local(port), TICK).is_err());
+        wait_for(|| {
+            std::net::TcpStream::connect_timeout(&local(port), TICK)
+                .is_err()
+                .then_some(())
+        }).expect("离线后 TCP 监听应关闭");
         assert!(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)).is_ok());
         assert!(!service.observe("离线后不发送"));
         service.shutdown();
+    }
+
+    #[test]
+    fn queued_clipboard_is_not_sent_when_policy_has_changed() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut peers = Peers::default();
+        peers.saw([7; crate::crypto::DEVICE_ID_LEN], listener.local_addr().unwrap());
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner::default()),
+            peers: Mutex::new(peers),
+        });
+        let ctx = Context {
+            shared: Arc::clone(&shared),
+            keys: GroupKeys::derive(&[6; 32]),
+            device: [6; crate::crypto::DEVICE_ID_LEN],
+            name: "离线设备".into(),
+            stop: Arc::new(AtomicBool::new(false)),
+            read_policy: Arc::new(|| NetworkPolicy::OfflineRequired),
+        };
+        let (sender, queue) = channel();
+        sender.send("不应传输的本地剪贴板".into()).unwrap();
+        drop(sender);
+
+        send_loop(&ctx, queue, None, &Canceller::default());
+
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(shared.inner.lock().unwrap().status.sent, 0);
     }
 
     fn local(port: u16) -> SocketAddr {

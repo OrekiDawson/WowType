@@ -814,8 +814,7 @@ fn run_job(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let request = curl_config(&config, &source, &key);
-    // Preparing the request can read a slow credential file. Recheck after
-    // that work, while still on the worker and before launching curl.
+    // 读取凭据文件可能耗时。等请求准备好后，在启动 curl 前由后台线程再次检查策略。
     if !wowtype_platform_policy::NetworkPolicy::current().allows_network() {
         return fail(TRANSLATE_OFFLINE.into());
     }
