@@ -18,6 +18,8 @@
 - 统一设置中心 `1c9b36b` 的前端生产构建通过。使用 WebKitGTK 2.52、Xvfb、模拟 Tauri IPC 和合成事件验证候选键、组字结束后的 229 兼容事件、刷新时保留输入及选区、自定义词表单和快捷键确认。GTK 设置 GUI 回归通过，覆盖 libadwaita 1.5 和 1.9 中从确认框取消模型下载。实际 IME 的组字、候选确认和取消仍待使用实体键盘验收。[对应 CI](https://github.com/OrekiDawson/WowType/actions/runs/48497807211)
 - `3e40fa4` 修复保存上一条自定义词的回调清空下一次组字的问题。WebKitGTK 开发回归复现旧行为，修复后验证保存返回时保留原输入及焦点、下一条词可提交、普通保存后清空表单。完整 CI 通过。[当前 CI](https://github.com/OrekiDawson/WowType/actions/runs/48498991700)
 - Windows 11 AMD64 使用 Tauri 生产协议构建 `3e40fa4` 的原生设置程序，已在可执行文件中核对内嵌脚本与当次 Vite 产物逐字节一致。SHA-256 为 `f9e72dd279445a64235e1de46802d38e114f55a02473ab2944b899af24b6b1d4`。Windows WebView2 实际组字与实体键盘验收仍待进行。
+- 设置中心上游提交 `a862f00` 将发行版策略留给 Fork。Windows 设置后端 32 项、Ubuntu WSL 更新 15 项及 GTK 设置回归通过。WebKitGTK 开发回归确认组字取消后清除已保存的草稿，最终上屏内容仍保留。GTK 回归未运行缺少同步程序的跨设备剪贴板服务用例。真实键盘及原生桌面验收仍待进行。[上游设置中心](https://github.com/Gloridust/WowType/pull/345) · [CI](https://github.com/OrekiDawson/WowType/actions/runs/48507741504)
+- 个人设置联调提交 `4e7db31` 继承个人主干的完整离线能力。策略 7 项、更新桥接 19 项、Windows 设置后端 33 项通过。使用实际策略工具验证 GTK 普通启动和策略延迟时的页面及离线开关。WebKitGTK 模拟接口分别验证系统强制离线、用户主动离线和策略不可用时禁用手动更新并解释原因。[个人设置联调分支](https://github.com/OrekiDawson/WowType/tree/codex/settings-commercial-offline)
 - Windows 11 AMD64 上的 MiSans 分支 `7f20701` 已构建 TSF DLL、设置程序、便携 ZIP 与 Inno 安装包，原生输入法测试程序通过。DirectWrite 候选渲染探针读到 MiSans，并检查 MiSans L3 生僻字和 Noto Sans CJK 日语、韩语回退。ZIP 内容与暂存文件及许可证一致，SHA-256 为 `a4e5add71bacafefdd4fcf2f325f3a6169a0a1115eeb106d275b03949de1ae7`。Inno 安装包 SHA-256 为 `04ca171f0444166953a4705775e6b406923cd37320575e5bc30d9495ebd7e55f`。未在宿主机安装，实际 TSF 输入、IME 切换及候选定位仍待验收。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
 
 ## 桌面验收路径
