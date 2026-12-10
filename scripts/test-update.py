@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -33,7 +34,7 @@ functions = {
 }
 constants = {"VERSION", "HOMEPAGE", "INSTALL_GUIDE", "REPO", "ENGINE_PKG", "RELEASE_API", "RELEASES_API",
              "RELEASES_PAGE", "RELEASES_LATEST_PAGE", "RELEASES_ATOM", "RELEASES_DOWNLOAD", "APP_TAG",
-             "RELEASE_NOTES_FILE", "RELEASE_TAG_API", "OFFLINE_NOTE", "FORCED_OFFLINE_NOTE", "USER_OFFLINE_NOTE"}
+             "RELEASE_NOTES_FILE", "RELEASE_TAG_API", "OFFLINE_NOTE", "FORCED_OFFLINE_NOTE", "USER_OFFLINE_NOTE", "已确认强制离线"}
 nodes = [node for node in tree.body if
          isinstance(node, ast.FunctionDef) and node.name in functions or
          isinstance(node, ast.Assign) and any(
@@ -41,7 +42,7 @@ nodes = [node for node in tree.body if
 window = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SettingsWindow")
 nodes.append(next(node for node in window.body if isinstance(node, ast.FunctionDef) and node.name == "run_installer"))
 updater = dict(hashlib=hashlib, json=json, os=os, re=re, shlex=shlex, subprocess=subprocess, time=time, urllib=urllib,
-               lru_cache=lru_cache, __file__=str(SCRIPT))
+               lru_cache=lru_cache, threading=threading, __file__=str(SCRIPT))
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SCRIPT), "exec"), updater)
 policy_check = updater["query_network_policy"]
 updater["query_network_policy"] = lambda: (True, "")
@@ -66,13 +67,20 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(allowed)
             self.assertIn("网络策略不可用", reason)
         with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
-             patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="forced_offline\n")):
-            allowed, reason = policy_check()
-            self.assertFalse(allowed)
-            self.assertIn("强制离线", reason)
-        with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
              patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="user_offline\n")):
             self.assertEqual(policy_check(), (False, "已开启离线模式，联网功能不可用"))
+        self.addCleanup(updater["已确认强制离线"].clear)
+        with patch.object(os, "access", side_effect=lambda path, mode: path == sibling), \
+             patch.object(subprocess, "run", side_effect=[
+                 SimpleNamespace(returncode=1, stdout="forced_offline\n"),
+                 SimpleNamespace(returncode=0),
+             ]) as run:
+            for _ in range(2):
+                allowed, reason = policy_check()
+                self.assertFalse(allowed)
+                self.assertIn("强制离线", reason)
+            run.assert_called_once()
+
 
     def test_policy_query_shares_timeout_across_candidates(self):
         with patch.object(os, "access", return_value=True), \

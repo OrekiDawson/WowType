@@ -1,91 +1,55 @@
 use super::*;
-use DistributionClass::{CommercialXinchuang, OpenSourceCommunity, Other, Unknown};
+use 发行版类别::{其他, 商业信创, 开源社区, 未知};
 
 #[test]
 fn classifies_recorded_target_samples() {
     let samples = [
-        (
-            include_str!("../tests/os-release/alinux-4-aie"),
-            CommercialXinchuang,
-        ),
-        (
-            include_str!("../tests/os-release/anolis-8.6"),
-            OpenSourceCommunity,
-        ),
-        (
-            include_str!("../tests/os-release/anolis-8.10"),
-            OpenSourceCommunity,
-        ),
-        (
-            include_str!("../tests/os-release/bclinux-8.8"),
-            CommercialXinchuang,
-        ),
+        (include_str!("../tests/os-release/alinux-4-aie"), 商业信创),
+        (include_str!("../tests/os-release/anolis-8.6"), 开源社区),
+        (include_str!("../tests/os-release/anolis-8.10"), 开源社区),
+        (include_str!("../tests/os-release/bclinux-8.8"), 商业信创),
         (
             include_str!("../tests/os-release/ctyunos-23.01.2"),
-            CommercialXinchuang,
+            商业信创,
         ),
-        (
-            include_str!("../tests/os-release/deepin-25"),
-            OpenSourceCommunity,
-        ),
+        (include_str!("../tests/os-release/deepin-25"), 开源社区),
         (
             include_str!("../tests/os-release/euleros-2.0-sp10"),
-            CommercialXinchuang,
+            商业信创,
         ),
-        (
-            include_str!("../tests/os-release/kos-5.8"),
-            CommercialXinchuang,
-        ),
+        (include_str!("../tests/os-release/kos-5.8"), 商业信创),
         (
             include_str!("../tests/os-release/kylin-desktop-v11"),
-            CommercialXinchuang,
+            商业信创,
         ),
         (
             include_str!("../tests/os-release/kylin-server-v10-sp3"),
-            CommercialXinchuang,
+            商业信创,
         ),
         (
             include_str!("../tests/os-release/kylinsec-server"),
-            CommercialXinchuang,
+            商业信创,
         ),
-        (
-            include_str!("../tests/os-release/newstart"),
-            CommercialXinchuang,
-        ),
-        (
-            include_str!("../tests/os-release/nfsdesktop-5.0"),
-            CommercialXinchuang,
-        ),
+        (include_str!("../tests/os-release/newstart"), 商业信创),
+        (include_str!("../tests/os-release/nfsdesktop-5.0"), 商业信创),
         (
             include_str!("../tests/os-release/opencloudos-8.5"),
-            OpenSourceCommunity,
+            开源社区,
         ),
         (
             include_str!("../tests/os-release/openeuler-22.03"),
-            OpenSourceCommunity,
+            开源社区,
         ),
-        (
-            include_str!("../tests/os-release/openkylin"),
-            OpenSourceCommunity,
-        ),
-        (
-            include_str!("../tests/os-release/tencentos-3.1"),
-            CommercialXinchuang,
-        ),
-        (
-            include_str!("../tests/os-release/uos-desktop-20"),
-            CommercialXinchuang,
-        ),
-        (
-            include_str!("../tests/os-release/uos-server-20"),
-            CommercialXinchuang,
-        ),
+        (include_str!("../tests/os-release/openkylin"), 开源社区),
+        (include_str!("../tests/os-release/tencentos-3.1"), 商业信创),
+        (include_str!("../tests/os-release/uos-desktop-20"), 商业信创),
+        (include_str!("../tests/os-release/uos-server-20"), 商业信创),
     ];
     for (contents, class) in samples {
         assert_eq!(classify_os_release(contents), class, "{contents}");
         assert_eq!(
             system_requires_offline(|_| Ok(contents.into()), |_| false),
-            class == CommercialXinchuang,
+            class == 商业信创,
             "{contents}"
         );
     }
@@ -96,31 +60,28 @@ fn normalizes_exact_ids_and_ignores_optional_fields() {
     for (contents, class) in [
         (
             "VERSION_ID=V9\n ID = '  KyLiN  ' \nBUILD_ID=old-sp2",
-            CommercialXinchuang,
+            商业信创,
         ),
         (
             "ID=\" openEuler \"\nARCH=aarch64\nVERSION_ID=24.03",
-            OpenSourceCommunity,
+            开源社区,
         ),
         (
             "ID=UOS\nARCH=x86_64\nVERSION_ID=\nBUILD_ID=\nPRETTY_NAME=\"Unrelated\"",
-            CommercialXinchuang,
+            商业信创,
         ),
-        ("ID=anolis", OpenSourceCommunity),
-        (
-            "# ID=ubuntu\nID=deepin\nPRETTY_NAME=\"$HOME\"\n",
-            OpenSourceCommunity,
-        ),
-        ("ID=ubuntu\nID=deepin\n", OpenSourceCommunity),
-        ("ID=kylin\nID=ubuntu", Other),
-        ("# ID=UOS\nID=ubuntu # ordinary Linux", Unknown),
-        ("ID=\"uos'\n", Unknown),
-        ("ID=$(printf deepin)\n", Unknown),
-        ("ID=ubuntu-kylin", OpenSourceCommunity),
-        ("ID=ubuntukylin", OpenSourceCommunity),
-        ("ID=kylin-desktop", CommercialXinchuang),
-        ("ID=uniontech", CommercialXinchuang),
-        ("ID=uniontechos", CommercialXinchuang),
+        ("ID=anolis", 开源社区),
+        ("# ID=ubuntu\nID=deepin\nPRETTY_NAME=\"$HOME\"\n", 开源社区),
+        ("ID=ubuntu\nID=deepin\n", 开源社区),
+        ("ID=kylin\nID=ubuntu", 其他),
+        ("# ID=UOS\nID=ubuntu # ordinary Linux", 未知),
+        ("ID=\"uos'\n", 未知),
+        ("ID=$(printf deepin)\n", 未知),
+        ("ID=ubuntu-kylin", 开源社区),
+        ("ID=ubuntukylin", 开源社区),
+        ("ID=kylin-desktop", 商业信创),
+        ("ID=uniontech", 商业信创),
+        ("ID=uniontechos", 商业信创),
     ] {
         assert_eq!(classify_os_release(contents), class, "{contents}");
     }
@@ -132,25 +93,25 @@ fn does_not_infer_from_ancestry_architecture_or_locale() {
         let contents = format!(
             "ID={id}\nID_LIKE=\"kylin openeuler debian rhel fedora centos\"\nARCH=loongarch64\nLANG=zh_CN.UTF-8"
         );
-        assert_eq!(classify_os_release(&contents), Other, "{id}");
+        assert_eq!(classify_os_release(&contents), 其他, "{id}");
     }
     for id in ["sylixos", "rt-thread", "harmonyos", "unverified-derivative"] {
         assert_eq!(
             classify_os_release(&format!("ID={id}\nID_LIKE=kylin")),
-            Unknown
+            未知
         );
     }
     assert_eq!(
         classify_os_release("PRETTY_NAME=\"Ubuntu Kylin 24.04\""),
-        Unknown
+        未知
     );
     assert_eq!(
         classify_os_release("ID=debian\nPRETTY_NAME=\"Ubuntu Kylin 24.04\""),
-        Other
+        其他
     );
     assert_eq!(
         classify_os_release("ID=ubuntu\nNAME=\"Ubuntu Kylin\""),
-        OpenSourceCommunity
+        开源社区
     );
 }
 
@@ -167,14 +128,14 @@ fn primary_file_wins_and_only_absence_enables_fallback() {
             },
             |_| false,
         ),
-        CommercialXinchuang
+        商业信创
     );
     for (primary, expected) in [
-        (Ok("ID=ubuntu"), Other),
-        (Ok("ID=deepin"), OpenSourceCommunity),
-        (Ok("ID=broken identity"), Unknown),
-        (Err(PermissionDenied), Unknown),
-        (Err(InvalidData), Unknown),
+        (Ok("ID=ubuntu"), 其他),
+        (Ok("ID=deepin"), 开源社区),
+        (Ok("ID=broken identity"), 未知),
+        (Err(PermissionDenied), 未知),
+        (Err(InvalidData), 未知),
     ] {
         assert_eq!(
             classify_linux(
@@ -209,16 +170,16 @@ fn classifies_conflicting_vendor_markers_and_shared_ids() {
                 |_| Err(io::ErrorKind::NotFound.into()),
                 |candidate| candidate == *path,
             ),
-            OpenSourceCommunity,
+            开源社区,
             "{path}"
         );
     }
     for (file, edition, class) in [
-        ("/etc/os-version", "[Version]\nSystemName=UnionTech OS Server\nProductType=Server\nEditionName=d\nMajorVersion=20", CommercialXinchuang),
-        ("/etc/os-version", "[Version]\nSystemName=Deepin\nProductType=Desktop\nEditionName=Community\nMajorVersion=23", OpenSourceCommunity),
-        ("/etc/os-version", "[Version]\nSystemName=Unverified\nProductType=Server\nEditionName=Enterprise", OpenSourceCommunity),
-        ("/etc/.kyinfo", "[dist]\nname=Kylin\nmilestone=V10\ndist_id=Kylin-Server-V10-SP3-General-Release-2303", CommercialXinchuang),
-        ("/etc/.kyinfo", "[dist]\nname=openKylin\nmilestone=2.0", OpenSourceCommunity),
+        ("/etc/os-version", "[Version]\nSystemName=UnionTech OS Server\nProductType=Server\nEditionName=d\nMajorVersion=20", 商业信创),
+        ("/etc/os-version", "[Version]\nSystemName=Deepin\nProductType=Desktop\nEditionName=Community\nMajorVersion=23", 开源社区),
+        ("/etc/os-version", "[Version]\nSystemName=Unverified\nProductType=Server\nEditionName=Enterprise", 开源社区),
+        ("/etc/.kyinfo", "[dist]\nname=Kylin\nmilestone=V10\ndist_id=Kylin-Server-V10-SP3-General-Release-2303", 商业信创),
+        ("/etc/.kyinfo", "[dist]\nname=openKylin\nmilestone=2.0", 开源社区),
     ] {
         assert_eq!(classify_linux(
             |path| if path == file { Ok(edition.into()) } else { Ok("ID=openkylin".into()) },
@@ -235,7 +196,7 @@ fn classifies_conflicting_vendor_markers_and_shared_ids() {
             },
             |path| path == "/etc/lsb-release",
         ),
-        OpenSourceCommunity
+        开源社区
     );
 }
 
@@ -248,7 +209,7 @@ fn administrator_and_package_markers_apply_to_every_class() {
         ));
         assert_eq!(
             classify_linux(|_| Ok("ID=deepin".into()), |path| path == *marker,),
-            OpenSourceCommunity
+            开源社区
         );
     }
 }

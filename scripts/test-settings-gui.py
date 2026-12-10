@@ -175,6 +175,7 @@ def run(app):
         row.set_active(False)
         check(pump_until(lambda: row.get_sensitive() and not row.get_active()), "关闭个人离线没有生效")
         check(ns["query_network_policy"]()[0], "未恢复默认网络策略")
+        check(win.check_button.get_sensitive(), "关闭离线后仍不能手动检查更新")
     step("共享离线策略与个人开关", offline_mode)
 
     def spin():

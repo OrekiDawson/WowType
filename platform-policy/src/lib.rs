@@ -5,7 +5,7 @@ mod distribution;
 
 use std::fmt;
 
-pub use distribution::{classify_os_release, DistributionClass};
+pub use distribution::{classify_os_release, 发行版类别};
 
 pub const OFFLINE_MODE_MESSAGE: &str = "当前系统强制离线，联网功能不可用";
 

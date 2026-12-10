@@ -5,11 +5,11 @@ use std::io;
 
 /// Identity is independent of administrator and user network policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DistributionClass {
-    CommercialXinchuang,
-    OpenSourceCommunity,
-    Other,
-    Unknown,
+pub enum 发行版类别 {
+    商业信创,
+    开源社区,
+    其他,
+    未知,
 }
 
 const COMMERCIAL_IDS: &[&str] = &[
@@ -147,14 +147,14 @@ fn system_requires_offline(
     trusted_file: impl Fn(&str) -> bool,
 ) -> bool {
     OFFLINE_MARKERS.iter().any(|path| trusted_file(path))
-        || classify_linux(read, trusted_file) == DistributionClass::CommercialXinchuang
+        || classify_linux(read, trusted_file) == 发行版类别::商业信创
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn classify_linux(
     mut read: impl FnMut(&str) -> io::Result<String>,
     trusted_file: impl Fn(&str) -> bool,
-) -> DistributionClass {
+) -> 发行版类别 {
     let release = match read("/etc/os-release") {
         Err(err) if err.kind() == io::ErrorKind::NotFound => read("/usr/lib/os-release"),
         result => result,
@@ -162,8 +162,8 @@ fn classify_linux(
     let class = release
         .as_deref()
         .map(classify_os_release)
-        .unwrap_or(DistributionClass::Unknown);
-    if class == DistributionClass::CommercialXinchuang
+        .unwrap_or(发行版类别::未知);
+    if class == 发行版类别::商业信创
         || COMMERCIAL_RELEASE_FILES
             .iter()
             .any(|path| trusted_file(path))
@@ -172,7 +172,7 @@ fn classify_linux(
         || (trusted_file("/etc/os-version")
             && read("/etc/os-version").is_ok_and(|contents| is_uos_commercial_edition(&contents)))
     {
-        return DistributionClass::CommercialXinchuang;
+        return 发行版类别::商业信创;
     }
     if COMMUNITY_RELEASE_FILES
         .iter()
@@ -183,19 +183,19 @@ fn classify_linux(
                     || value(&contents, "DISTRIB_DESCRIPTION").is_some_and(is_ubuntu_kylin_name)
             }))
     {
-        return DistributionClass::OpenSourceCommunity;
+        return 发行版类别::开源社区;
     }
     class
 }
 
 /// Retains sample classification without looking at network or user settings.
-pub fn classify_os_release(contents: &str) -> DistributionClass {
+pub fn classify_os_release(contents: &str) -> 发行版类别 {
     let Some(id) = normalized_id(contents, "ID") else {
-        return DistributionClass::Unknown;
+        return 发行版类别::未知;
     };
     let id = id.as_str();
     if COMMERCIAL_IDS.contains(&id) {
-        DistributionClass::CommercialXinchuang
+        发行版类别::商业信创
     } else if COMMUNITY_IDS.contains(&id)
         || (id == "ubuntu"
             && ["NAME", "PRETTY_NAME", "FULL_NAME"]
@@ -203,11 +203,11 @@ pub fn classify_os_release(contents: &str) -> DistributionClass {
                 .filter_map(|key| value(contents, key))
                 .any(is_ubuntu_kylin_name))
     {
-        DistributionClass::OpenSourceCommunity
+        发行版类别::开源社区
     } else if OTHER_IDS.contains(&id) {
-        DistributionClass::Other
+        发行版类别::其他
     } else {
-        DistributionClass::Unknown
+        发行版类别::未知
     }
 }
 

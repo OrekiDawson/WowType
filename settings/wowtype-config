@@ -28,6 +28,7 @@ import urllib.request
 FORCED_OFFLINE_NOTE = "当前系统强制离线，联网功能不可用"
 USER_OFFLINE_NOTE = "已开启离线模式，联网功能不可用"
 OFFLINE_NOTE = FORCED_OFFLINE_NOTE
+已确认强制离线 = threading.Event()
 
 
 def run_policy_tool(*args):
@@ -52,12 +53,19 @@ def run_policy_tool(*args):
 
 
 def query_network_policy():
+    if 已确认强制离线.is_set():
+        return False, FORCED_OFFLINE_NOTE
     result = run_policy_tool("--network-policy")
+    policy = result.stdout.strip() if result is not None and result.returncode == 1 else ""
+    if policy == "forced_offline":
+        已确认强制离线.set()
+    if 已确认强制离线.is_set():
+        return False, FORCED_OFFLINE_NOTE
     if result is None:
         return False, "网络策略不可用，联网功能已暂停。请重新安装或更新 WowType"
     if result.returncode == 0:
         return True, ""
-    return False, USER_OFFLINE_NOTE if result.stdout.strip() == "user_offline" else FORCED_OFFLINE_NOTE
+    return False, USER_OFFLINE_NOTE if policy == "user_offline" else FORCED_OFFLINE_NOTE
 
 
 @lru_cache(maxsize=1)
@@ -6245,7 +6253,11 @@ class SettingsWindow(Adw.ApplicationWindow):
         finally:
             self.offline_row.handler_unblock(self.offline_handler)
         if result is not None and result.returncode == 0:
-            if not network_allowed():
+            if network_allowed():
+                self.check_button.set_sensitive(True)
+                self.latest_row.set_title("检查更新")
+                self.latest_row.set_subtitle("")
+            else:
                 self.on_check_update()
             self.toast("设置已保存。重新打开设置以刷新其他联网入口")
         else:
