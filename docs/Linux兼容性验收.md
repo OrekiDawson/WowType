@@ -13,9 +13,10 @@
 
 - 商业信创与社区版运行策略已合入个人主干。主干 CI 验证 Deepin 23/25 候选包、输入按键、GTK 冒烟及社区默认联网。真实国产桌面与 Chromium 的原生 Wayland、XWayland 系统集成仍待独立验收。[主干 CI](https://github.com/OrekiDawson/WowType/actions/runs/48487732949)
 - 安装器的显式离线事务已在 Ubuntu WSL 通过 120 项回归。个人 Fork 的首次安装策略在隔离挂载与网络命名空间中另验商业 ID、社区默认策略、管理员标记、可写标记及包目标冲突。它仍在专属分支，等待通用安装变更成为交付基线。[上游安装](https://github.com/Gloridust/WowType/pull/348) · [个人安装策略](https://github.com/OrekiDawson/WowType/tree/codex/installer-commercial-offline)
+- 安装分支 `106cf70` 修复了首次启用时 Fcitx 5 保存配置可能丢失其他输入法的问题。使用 WSL 内隔离的 Fcitx 5.1.19、D-Bus 和实际 WowType 插件验证，活动和非活动分组存在暂不可用的输入法时，原配置与备份逐字节一致。各组配置正常时，只在当前分组新增 WowType。GTK 自检通过。个人安装策略分支 `4650493` 继承修复，121 项安装脚本回归通过。此处验证服务与配置行为，真实桌面输入仍按平台验收。[安装分支 CI](https://github.com/OrekiDawson/WowType/actions/runs/48501858351)
 - 使用真实发行词库构建 Ubuntu 26.04 AMD64 DEB，从解包的 GTK 程序在隐藏系统 CJK 字体的 Xvfb 会话中验证内嵌 MiSans、繁简和生僻字、日文、韩文、Emoji 混排，以及社区默认联网状态。解包验收独立于真实桌面中的安装和输入法系统集成。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
 - 统一设置中心 `1c9b36b` 的前端生产构建通过。使用 WebKitGTK 2.52、Xvfb、模拟 Tauri IPC 和合成事件验证候选键、组字结束后的 229 兼容事件、刷新时保留输入及选区、自定义词表单和快捷键确认。GTK 设置 GUI 回归通过，覆盖 libadwaita 1.5 和 1.9 中从确认框取消模型下载。实际 IME 的组字、候选确认和取消仍待使用实体键盘验收。[对应 CI](https://github.com/OrekiDawson/WowType/actions/runs/48497807211)
-- `3e40fa4` 修复保存上一条自定义词的回调清空下一次组字的问题。WebKitGTK 开发回归复现旧行为，修复后验证保存返回时保留原输入及焦点、下一条词可提交、普通保存后清空表单。TypeScript 检查与 Vite 构建通过。[当前 CI](https://github.com/OrekiDawson/WowType/actions/runs/48498991700)
+- `3e40fa4` 修复保存上一条自定义词的回调清空下一次组字的问题。WebKitGTK 开发回归复现旧行为，修复后验证保存返回时保留原输入及焦点、下一条词可提交、普通保存后清空表单。完整 CI 通过。[当前 CI](https://github.com/OrekiDawson/WowType/actions/runs/48498991700)
 - Windows 11 AMD64 使用 Tauri 生产协议构建 `3e40fa4` 的原生设置程序，已在可执行文件中核对内嵌脚本与当次 Vite 产物逐字节一致。SHA-256 为 `f9e72dd279445a64235e1de46802d38e114f55a02473ab2944b899af24b6b1d4`。Windows WebView2 实际组字与实体键盘验收仍待进行。
 - Windows 11 AMD64 上的 MiSans 分支 `7f20701` 已构建 TSF DLL、设置程序、便携 ZIP 与 Inno 安装包，原生输入法测试程序通过。DirectWrite 候选渲染探针读到 MiSans，并检查 MiSans L3 生僻字和 Noto Sans CJK 日语、韩语回退。ZIP 内容与暂存文件及许可证一致，SHA-256 为 `a4e5add71bacafefdd4fcf2f325f3a6169a0a1115eeb106d275b03949de1ae7`。Inno 安装包 SHA-256 为 `04ca171f0444166953a4705775e6b406923cd37320575e5bc30d9495ebd7e55f`。未在宿主机安装，实际 TSF 输入、IME 切换及候选定位仍待验收。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
 
