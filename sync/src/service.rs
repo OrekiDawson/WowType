@@ -449,8 +449,7 @@ fn start(
     if config.lan {
         let udp_port = config.lan_port;
         let interval = config.beacon_interval;
-        let mut targets = lan::broadcast_targets(udp_port);
-        targets.extend(config.extra_targets.iter().copied());
+        let extra_targets = config.extra_targets.clone();
         let (publish_port, wait_for_port) = channel();
         let ctx = Arc::clone(&context);
         spawn(
@@ -461,8 +460,8 @@ fn start(
         spawn(
             "wowtype-sync-lan-find",
             Box::new(move || {
-                if let Ok(port) = wait_for_port.recv() {
-                    beacon_loop(&ctx, udp_port, port, interval, targets);
+                if let Ok(实际监听端口) = wait_for_port.recv() {
+                    beacon_loop(&ctx, udp_port, 实际监听端口, interval, extra_targets);
                 }
             }),
         );
@@ -621,7 +620,7 @@ fn beacon_loop(
     udp_port: u16,
     tcp_port: u16,
     interval: Duration,
-    targets: Vec<SocketAddr>,
+    extra_targets: Vec<SocketAddr>,
 ) {
     // 发现用的端口是固定的，偶尔会被别的程序临时占着（浏览器给 DNS 查询随机挑端口时可能正好挑中）：
     // 绑不上先报出来，隔一会儿再试，绑上了把报错清掉
@@ -649,6 +648,9 @@ fn beacon_loop(
         }
     };
     let _ = socket.set_read_timeout(Some(TICK));
+    // 等策略允许并绑定后再读取当前接口，恢复时使用新子网的广播地址。
+    let mut targets = lan::broadcast_targets(udp_port);
+    targets.extend(extra_targets);
     let beacon = lan::beacon(&ctx.keys, &ctx.device, tcp_port);
     let mut last_sent: Option<Instant> = None;
     let mut buffer = [0u8; 256];
@@ -1197,8 +1199,21 @@ mod tests {
             config.relay_key_file = Some(key_file.clone());
             config
         };
-        let (a, b) = (Service::new(), Service::new());
-        a.configure(make("公司"));
+        let 局域网就绪 = Arc::new(AtomicBool::new(false));
+        let allow_lan = Arc::clone(&局域网就绪);
+        let a = Service::with_policy(move || {
+            if thread::current().name() == Some("wowtype-sync-lan-in")
+                && !allow_lan.load(Ordering::SeqCst)
+            {
+                NetworkPolicy::OfflineRequired
+            } else {
+                NetworkPolicy::Allowed
+            }
+        });
+        let b = Service::new();
+        let mut config_a = make("公司");
+        config_a.lan = true;
+        a.configure(config_a);
         b.configure(make("家里"));
         a.touch();
         b.touch();
@@ -1230,6 +1245,23 @@ mod tests {
         let needle = "经中转服务过去的".as_bytes();
         assert!(!stored[0].windows(needle.len()).any(|w| w == needle));
         assert!(!stored[0].windows(6).any(|w| w == "公司".as_bytes()));
+
+        // 局域网仍在等待，已建立游标的中转接收保持运行。
+        assert_eq!(a.status().lan_port, 0);
+        assert!(!b.observe("返程基准"));
+        assert!(b.observe("局域网恢复前从中转收到的"));
+        wait_for(|| (a.status().received == 1).then_some(()))
+            .expect("局域网监听恢复前应保留中转接收");
+        局域网就绪.store(true, Ordering::SeqCst);
+        wait_for(|| (a.status().lan_port != 0).then_some(()))
+            .expect("应恢复局域网 TCP 监听");
+        assert_eq!(
+            a.poll(),
+            Some(Received {
+                text: "局域网恢复前从中转收到的".into(),
+                from: "家里".into(),
+            })
+        );
 
         // 口令不对：报出来
         let wrong_key = dir.0.join("wrong.key");
