@@ -279,6 +279,7 @@ struct Run {
     stop: Arc<AtomicBool>,
     relay_cancel: Arc<Canceller>,
     send_cancel: Arc<Canceller>,
+    lan_start_deferred: bool,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -350,7 +351,9 @@ fn manage(
         } else {
             None
         };
-        if !changed && policy == seen_policy && current_stamp == seen_stamp {
+        let restart_lan = policy.allows_network()
+            && run.as_ref().is_some_and(|run| run.lan_start_deferred);
+        if !changed && policy == seen_policy && current_stamp == seen_stamp && !restart_lan {
             continue;
         }
         if let Some(run) = run.take() {
@@ -446,7 +449,8 @@ fn start(
             threads.push(handle);
         }
     };
-    if config.lan && context.network_allowed() {
+    let lan_start_deferred = config.lan && !context.network_allowed();
+    if config.lan && !lan_start_deferred {
         match lan::bind_tcp(config.lan_port) {
             Ok(listener) => {
                 let port = listener.local_addr().map_or(0, |a| a.port());
@@ -489,6 +493,7 @@ fn start(
         stop,
         relay_cancel,
         send_cancel,
+        lan_start_deferred,
         threads,
     })
 }
@@ -628,8 +633,13 @@ fn beacon_loop(
     // 发现用的端口是固定的，偶尔会被别的程序临时占着（浏览器给 DNS 查询随机挑端口时可能正好挑中）：
     // 绑不上先报出来，隔一会儿再试，绑上了把报错清掉
     let socket = loop {
-        if !ctx.network_allowed() {
+        if ctx.stopped() {
             return;
+        }
+        // 短暂离线可能发生在管理线程两次采样之间，保留发现线程以便恢复绑定。
+        if !ctx.network_allowed() {
+            nap(ctx, TICK, false);
+            continue;
         }
         match lan::bind_udp(udp_port) {
             Ok(socket) => {
@@ -688,10 +698,7 @@ fn accept_loop(ctx: &Arc<Context>, listener: TcpListener) {
     while !ctx.stopped() {
         match listener.accept() {
             Ok((stream, _)) => {
-                if !ctx.network_allowed() {
-                    continue;
-                }
-                if busy.load(Ordering::SeqCst) >= 8 {
+                if busy.load(Ordering::SeqCst) >= 8 || !ctx.network_allowed() {
                     continue;
                 }
                 busy.fetch_add(1, Ordering::SeqCst);
@@ -897,6 +904,38 @@ mod tests {
         assert!(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)).is_ok());
         assert!(!service.observe("离线后不发送"));
         service.shutdown();
+    }
+
+    #[test]
+    fn transient_offline_at_lan_bind_is_retried() {
+        // 每次配置先由管理线程读两次策略，之后依次检查 TCP 和 UDP 绑定。
+        for (name, refuse_check) in [("tcp-bind", 2), ("udp-bind", 3)] {
+            let dir = Dir::new(name);
+            let mut config = device(&dir, name, [6; 32]);
+            let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            receiver.set_nonblocking(true).unwrap();
+            config.extra_targets = vec![receiver.local_addr().unwrap()];
+            let checks = AtomicUsize::new(0);
+            let service = Service::with_policy(move || {
+                if checks.fetch_add(1, Ordering::SeqCst) == refuse_check {
+                    NetworkPolicy::OfflineRequired
+                } else {
+                    NetworkPolicy::Allowed
+                }
+            });
+            service.configure(config);
+
+            let port = wait_for(|| {
+                let port = service.status().lan_port;
+                (port != 0).then_some(port)
+            })
+            .expect("短暂离线后 TCP 监听应恢复");
+            let mut packet = [0; 256];
+            wait_for(|| receiver.recv_from(&mut packet).ok())
+                .expect("短暂离线后应收到 UDP 发现广播");
+            assert!(std::net::TcpStream::connect(local(port)).is_ok());
+            service.shutdown();
+        }
     }
 
     #[test]

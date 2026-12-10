@@ -48,7 +48,7 @@ impl NetworkPolicy {
         recognized_vendor_marker: bool,
     ) -> Self {
         if primary
-            .filter(|contents| release_id(contents).is_some())
+            .filter(|contents| 解析发行版标识(contents).is_some())
             .or(fallback)
             .is_some_and(requires_offline_from_os_release)
             || recognized_vendor_marker
@@ -66,7 +66,7 @@ impl NetworkPolicy {
         has_marker: impl FnOnce() -> bool,
     ) -> Self {
         let primary = read("/etc/os-release");
-        let fallback = if primary.as_deref().and_then(release_id).is_none() {
+        let fallback = if primary.as_deref().and_then(解析发行版标识).is_none() {
             read("/usr/lib/os-release")
         } else {
             None
@@ -98,7 +98,7 @@ impl std::error::Error for OfflineMode {}
 /// Uses exact distro IDs; ID_LIKE is intentionally ignored because Ubuntu,
 /// Debian, and Fedora derivatives must not be blocked by an ancestor ID.
 pub fn requires_offline_from_os_release(contents: &str) -> bool {
-    let Some(id) = release_id(contents) else {
+    let Some(id) = 解析发行版标识(contents) else {
         return false;
     };
     matches!(
@@ -115,8 +115,8 @@ pub fn requires_offline_from_os_release(contents: &str) -> bool {
     ) || (id == "ubuntu" && is_ubuntu_kylin(contents))
 }
 
-fn release_id(contents: &str) -> Option<String> {
-    value(contents, "ID")
+fn 解析发行版标识(发行版内容: &str) -> Option<String> {
+    value(发行版内容, "ID")
         .filter(|id| {
             !id.is_empty() && id.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
