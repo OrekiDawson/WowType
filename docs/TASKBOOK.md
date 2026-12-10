@@ -1,6 +1,6 @@
 # WowType 跨平台全面接管完整任务书
 
-**2026-12-10 执行版。** 继续现有 WowType Active Goal，继承原目标、累计计时、工作树和有效成果。本任务书维护现行目标、待办及验收，历史由 Git、Issue、PR 和发行记录保存。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口。GitHub 执行副本使用个人 Fork 主干的[任务书](https://github.com/OrekiDawson/WowType/blob/main/docs/TASKBOOK.md)和 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/main/AGENTS.md)。确认本版已进入主干后使用上述链接，合入前在[当前治理 PR](https://github.com/OrekiDawson/WowType/pull/17/files)查看待合入条款。Space 暂不可达时按当前用户要求和可核实的 GitHub 执行副本继续。
+**2026-12-10 执行版。** 继承当前 WowType Goal、累计计时、工作树及有效成果。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口。GitHub 执行副本见个人主干的[任务书](https://github.com/OrekiDawson/WowType/blob/main/docs/TASKBOOK.md)和 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/main/AGENTS.md)。合入前可查看[本次治理分支](https://github.com/OrekiDawson/WowType/tree/codex/goal-delivery-governance)的新增条款，确认合入后使用主干。Space 暂不可达时，按当前用户要求和经核实的 GitHub 执行副本继续。
 
 ## 1. 项目与开发目标
 
@@ -22,7 +22,10 @@
 
 ### 持续交付与资源调度
 
-- 个人 Fork 开放 PR 上限 5（含 Draft）。从首次打开真实墙钟计时：2 小时提升收口优先级，4 小时强制收口；有证据的外部等待或必要长时验收允许超期，不重置计时、不降低门禁。满额暂停新开 PR 和新业务，优先处理现有 PR；如果全部确实等待外部结果，可推进已授权的独立本地工作与 WIP 推送但不新增 PR。低于上限且超期治理满足后恢复；不足 5 个且超期项确实外部阻塞，可推进独立原子任务。
+- WowType 项目最多同时保有 5 个由本项目维护者推动的开放 PR，含 Draft 及向上游送审的贡献，跨仓库对应 PR 各按一个计算。达到或超过上限时冻结新 PR，优先收口既有事项。需要保全拆分成果时可提交并推送独立分支；既有 PR 按真实审查、依赖或交付状态处理。每个 PR 立项时锁定一个可独立交付、验收和回滚的目标。本范围内的必要修复原位提交，无关改动另存为原子分支。
+- 开放时间自首次打开按实际墙钟累计。满 2 小时提升收口优先级并冻结非必要扩张；满 4 小时实际修复阻断、按门禁合入前置依赖，或安全拆分并保全成果。确因外部等待或必要长时验收而超期时，记录具体阻塞证据、恢复条件和下一步动作，并每小时复核。关闭重开、转 Draft 或新建替代 PR 均不重置计时。
+- 单个 PR、CI、Kody、平台或上游依赖的等待均是局部阻塞。等待期间继续已授权的独立任务。只有逐项核实全部剩余任务均有无法自行解除的硬阻塞时才报告全局 BLOCKED。发现条件恢复时，沿用同一 Goal、累计计时、工作树和有效结果，立即继续已授权开发。
+- 每小时提醒绑定整个 Goal 生命周期，负责重读权威任务书与长期规则、核对上下游与门禁、复核阻塞及执行必要恢复。CI、Kody、局部或全局阻塞、Turn 结束、上下文压缩均保留提醒。仅用户明确停止或取消 Goal，或全部交付目标已经核实完成时删除。无增量时保持安静，避免重复审查、空提交和循环注入继续指令。
 
 - 每 15–30 分钟检查可提交真实增量，有则及时提交推送；每小时重读任务书和 AGENTS.md，整点前后约 5 分钟将成果推送并更新对应 PR，未完成标注 Draft/WIP。仅清理已确认远端保存、无未提交内容、无活动任务或其他 Agent 使用的本机工作树，不强删或抢占，不制造空提交。
 
