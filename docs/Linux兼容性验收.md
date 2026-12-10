@@ -9,6 +9,12 @@
 | P2 工业／嵌入式 | 银河麒麟工业、麒麟信安嵌入式和实时 Linux、中兴新支点实时 Linux、已核实的其他工业 Linux | 确认 Linux 内核、具体版本识别、相应策略及实用能力 | 独立变体缺专门样本时待取样，按部署身份使用管理员标记 |
 | 对照与架构 | Ubuntu、Debian、Fedora、RHEL、Arch Linux；Linux AMD64 / ARM64；保持 Windows AMD64、macOS ARM64 和现有 macOS Intel 交付目标 | 正常策略不误禁，真实改动对应的回归及原有门禁 | 普通 Linux 对照样本及 Ubuntu WSL。验收以各 PR 的具体 HEAD 为准 |
 
+## 可复核证据
+
+- 商业信创与社区版运行策略已合入个人主干。主干 CI 验证 Deepin 23/25 候选包、输入按键、GTK 冒烟及社区默认联网。真实国产桌面与 Chromium 的原生 Wayland、XWayland 系统集成仍待独立验收。[主干 CI](https://github.com/OrekiDawson/WowType/actions/runs/48487732949)
+- 安装器的显式离线事务已在 Ubuntu WSL 通过 120 项回归。个人 Fork 的首次安装策略在隔离挂载与网络命名空间中另验商业 ID、社区默认策略、管理员标记、可写标记及包目标冲突。它仍在专属分支，等待通用安装变更成为交付基线。[上游安装](https://github.com/Gloridust/WowType/pull/348) · [个人安装策略](https://github.com/OrekiDawson/WowType/tree/codex/installer-commercial-offline)
+- 使用真实发行词库构建 Ubuntu 26.04 AMD64 DEB，从解包的 GTK 程序在隐藏系统 CJK 字体的 Xvfb 会话中验证内嵌 MiSans、繁简和生僻字、日文、韩文、Emoji 混排，以及社区默认联网状态。解包验收独立于真实桌面中的安装和输入法系统集成。[字体分支](https://github.com/OrekiDawson/WowType/tree/codex/bundled-gui-fonts)
+
 ## 桌面验收路径
 
 - 在已有支持和实际系统提供的范围内，验证安装、首次启用、升级、卸载及个人数据保留。使用发行版原生包管理器，记录具体包、签名或校验及 ABI。按实际可用的 Fcitx5、IBus 等输入法框架记录结果，无现有实现的组合明确标注。
