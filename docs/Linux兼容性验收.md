@@ -35,6 +35,8 @@
 
 ## 输入法与桌面协议兼容
 
+本节覆盖 WowType 作为输入法在宿主应用中的表现，以及 WowType 自有编辑界面接受系统输入法输入的表现。分别记录使用的引擎、文本控件、输入框架和显示协议。
+
 - Linux 的宿主生态覆盖 KDE Plasma、GNOME、Xfce、Cinnamon、LXQt、Deepin DDE 和 UKUI 的 GTK 与 Qt 应用。按实际会话及应用后端验证原生 Wayland、X11/XIM 与 XWayland，优先原生 Wayland；必要时提供应用级兼容路径。安装器与 WowType 不默认强制 X11，不擅改系统输入法、全局环境变量、浏览器参数或桌面会话。参考 [Fcitx 官方 Wayland 说明](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)。
 - Fcitx5 按现有 Linux 插件交付。当前源码没有 WowType 的原生 IBus 或 Fcitx4 插件；两者的引擎适配与设置界面作为客户端使用宿主输入法的互操作分别记录。Windows 使用原生 TSF，验证适用的 IMM32 客户端互操作以及与微软拼音、第三方输入法共存切换。macOS 使用 InputMethodKit，验证系统和第三方输入源、切换及作用域。Android 与 Web 界面若随既有路线交付，分别验证系统 IME、软键盘 Insets、输入区滚动，以及浏览器实际组合事件。
 - Linux 正式代表矩阵至少包含 KDE Plasma 原生 Wayland、KDE Plasma X11、GNOME Wayland。记录 Fcitx5、IBus 及适用的 Fcitx4、GTK、Qt、WebKitGTK／Chromium 的版本和实际输入通道。另核对宿主支持的 XWayland 与 X11/XIM。Chromium 系浏览器和 Electron 的原生 Wayland、XWayland 分开验证，包含输入预编辑、候选定位、上屏和切换焦点。Windows 11 和 macOS 也按实际使用路径分别验收。
