@@ -56,8 +56,8 @@ def query_network_policy():
     if 已确认强制离线.is_set():
         return False, FORCED_OFFLINE_NOTE
     result = run_policy_tool("--network-policy")
-    policy = result.stdout.strip() if result is not None and result.returncode == 1 else ""
-    if policy == "forced_offline":
+    离线策略标识 = result.stdout.strip() if result is not None and result.returncode == 1 else ""
+    if 离线策略标识 == "forced_offline":
         已确认强制离线.set()
     if 已确认强制离线.is_set():
         return False, FORCED_OFFLINE_NOTE
@@ -65,7 +65,7 @@ def query_network_policy():
         return False, "网络策略不可用，联网功能已暂停。请重新安装或更新 WowType"
     if result.returncode == 0:
         return True, ""
-    return False, USER_OFFLINE_NOTE if policy == "user_offline" else FORCED_OFFLINE_NOTE
+    return False, USER_OFFLINE_NOTE if 离线策略标识 == "user_offline" else FORCED_OFFLINE_NOTE
 
 
 @lru_cache(maxsize=1)
