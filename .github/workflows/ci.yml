@@ -67,7 +67,8 @@ jobs:
           npm ci
           npm run build
       - uses: actions/upload-artifact@v4
-        if: ${{ hashFiles('settings-ui/src-tauri/Cargo.toml') != '' }}
+        # MiSans 随应用分发。含原始字体的中间目录不公开为独立产物。
+        if: ${{ hashFiles('settings-ui/src-tauri/Cargo.toml') != '' && hashFiles('tools/requirements-gui-fonts.txt') == '' }}
         with:
           name: shared-settings-frontend
           path: settings-ui/dist/
@@ -151,10 +152,31 @@ jobs:
           cmake -S windows -B build/windows -A x64 -DWOWTYPE_CORE_LIB="$(pwd -W)/target/windows/release/wowtype_core.lib"
           cmake --build build/windows --config Release
       - uses: actions/download-artifact@v4
-        if: ${{ hashFiles('settings-ui/src-tauri/Cargo.toml') != '' }}
+        if: ${{ hashFiles('settings-ui/src-tauri/Cargo.toml') != '' && hashFiles('tools/requirements-gui-fonts.txt') == '' }}
         with:
           name: shared-settings-frontend
           path: settings-ui/dist/
+      - uses: actions/setup-node@v4
+        if: ${{ hashFiles('tools/requirements-gui-fonts.txt') != '' }}
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: settings-ui/package-lock.json
+      - name: 为 Windows 构建含随包字体的前端
+        if: ${{ hashFiles('tools/requirements-gui-fonts.txt') != '' }}
+        shell: pwsh
+        run: |
+          $environment = Join-Path $env:RUNNER_TEMP 'wowtype-font-tools'
+          python -m venv $environment
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scripts = Join-Path $environment 'Scripts'
+          & (Join-Path $scripts 'python.exe') -m pip install --require-hashes --only-binary=:all: -r tools/requirements-gui-fonts.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:Path = "$scripts;$env:Path"
+          npm.cmd --prefix settings-ui ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd --prefix settings-ui run build
+          exit $LASTEXITCODE
       - name: 编统一设置中心预览版
         if: ${{ hashFiles('settings-ui/src-tauri/Cargo.toml') != '' }}
         run: |
