@@ -189,7 +189,7 @@ EOF
 
 # os-release 的已知字段仅作数据读取，不执行文件里的 shell 代码。
 read_os_release() {
-  local release=${WOWTYPE_OS_RELEASE:-/etc/os-release} key value
+  local LC_ALL=C release=${WOWTYPE_OS_RELEASE:-/etc/os-release} key value
   [[ -r "$release" ]] || {
     [[ -z "${WOWTYPE_OS_RELEASE:-}" ]] && release=/usr/lib/os-release
     [[ -r "$release" ]] || die "找不到 os-release，无法选择安装包"
@@ -212,6 +212,102 @@ read_os_release() {
     esac
   done < "$release"
   ID=${ID,,}
+}
+
+# 首次安装可能还没有 wowtype-check。系统路径与 Rust 平台策略一致，
+# 只识别已核实的商业发行版和管理员标记，不从 ID_LIKE 推断。
+trusted_policy_path() {
+  local kind=$1 path=$2 metadata owner mode
+  case "$kind" in
+    marker) [[ -f "$path" && ! -L "$path" ]] || return 1 ;;
+    directory) [[ -d "$path" && ! -L "$path" ]] || return 1 ;;
+    vendor) [[ -f "$path" ]] || return 1 ;;
+  esac
+  metadata=$(stat -Lc '%u %a' -- "$path" 2>/dev/null) || return 1
+  read -r owner mode <<< "$metadata"
+  [[ "$owner" == 0 && "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#22) == 0 ))
+}
+
+trim_release_value() {
+  local value=$1
+  value=${value#"${value%%[![:space:]]*}"}
+  printf '%s' "${value%"${value##*[![:space:]]}"}"
+}
+
+release_field() {
+  local path=$1 key=$2 section=${3:-} line field raw value= active=0
+  if [[ -z "$section" ]]; then active=1; fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=$(trim_release_value "$line")
+    if [[ -n "$section" && "$line" == '['* ]]; then
+      active=0
+      if [[ "$line" == "[$section]" ]]; then active=1; fi
+      continue
+    fi
+    if ((!active)) || [[ "$line" == '#'* || "$line" != *=* ]]; then continue; fi
+    field=$(trim_release_value "${line%%=*}")
+    if [[ "$field" != "$key" ]]; then continue; fi
+    raw=$(trim_release_value "${line#*=}")
+    if [[ ( "${raw:0:1}" == '"' || "${raw:0:1}" == "'" ) &&
+          "${raw:0:1}" == "${raw: -1}" && ${#raw} -ge 2 ]]; then
+      raw=${raw:1:${#raw}-2}
+    fi
+    value=$(trim_release_value "$raw")
+  done < "$path"
+  printf '%s' "$value"
+}
+
+commercial_id() {
+  case "$1" in
+    alinux|bclinux|ctyunos|euleros|kos|kylin|kylin-desktop|kylinsecos|newstartos|nfsdesktop|tencentos|uniontech|uniontechos|uos)
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+commercial_install_host() {
+  local LC_ALL=C root=$1 release="$1/etc/os-release" id marker name build product edition
+  if [[ ! -e "$release" && ! -L "$release" ]]; then
+    release="$root/usr/lib/os-release"
+  fi
+  if [[ -r "$release" ]]; then
+    id=$(release_field "$release" ID)
+    if commercial_id "${id,,}"; then return 0; fi
+  fi
+  for marker in klinux-release kos-release kylin-release kylinsec-release linx-release redflag-release uniontechos-release uos-release; do
+    if trusted_policy_path vendor "$root/etc/$marker"; then return 0; fi
+  done
+  release="$root/etc/.kyinfo"
+  if trusted_policy_path vendor "$release" && [[ -r "$release" ]]; then
+    name=$(release_field "$release" name dist)
+    build=$(release_field "$release" dist_id dist)
+    case "${name,,}:${build,,}" in
+      kylin:kylin-desktop-*|kylin:kylin-server-*|kylin-desktop:kylin-desktop-*|kylin-server:kylin-server-*|kylin-desktop-edu:kylin-desktop-*)
+        return 0 ;;
+    esac
+  fi
+  release="$root/etc/os-version"
+  if trusted_policy_path vendor "$release" && [[ -r "$release" ]]; then
+    name=$(release_field "$release" SystemName)
+    product=$(release_field "$release" ProductType)
+    edition=$(release_field "$release" EditionName)
+    case "$name:$product:${edition,,}" in
+      'UnionTech OS Desktop:Desktop:e'|'UnionTech OS Desktop:Desktop:professional'|\
+      'UnionTech OS Server:Server:a'|'UnionTech OS Server:Server:c'|'UnionTech OS Server:Server:d')
+        return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+administrator_offline_marker() {
+  local root=$1 parent
+  for parent in "$root/etc/wowtype" "$root/usr/share/wowtype"; do
+    if trusted_policy_path directory "$parent" && trusted_policy_path marker "$parent/offline-required"; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 is_ubuntu_kylin() {
@@ -862,13 +958,26 @@ main() {
     die "无效的版本号：$WOWTYPE_VERSION"
   fi
   [[ "$REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || die "WOWTYPE_REPO 必须是 owner/repo"
+  local commercial_host=0
+  if [[ "$(uname -s)" == Linux ]]; then
+    if commercial_install_host ""; then commercial_host=1; fi
+    if ((commercial_host)) && [[ -n "${WOWTYPE_OS_RELEASE:-}${WOWTYPE_ARCH:-}" ]]; then
+      die "商业信创安装须使用当前系统和架构，不能用测试参数替换包目标"
+    fi
+    if ((commercial_host)) || administrator_offline_marker ""; then
+      offline_required=1
+      [[ "${WOWTYPE_SYSTEM:-Linux}" == Linux ]] || die "系统强制离线，无法切换安装平台"
+    fi
+  fi
   if ((!uninstall)) && [[ -n "$OFFLINE_DIR" ]]; then
     [[ "${WOWTYPE_SYSTEM:-$(uname -s)}" == Linux ]] || die "--offline-dir 只适用于 Linux 软件包"
+    offline_required=1
+  fi
+  if ((offline_required && !uninstall)); then
     if ((!plan)) && [[ -n "$MIRROR" ]]; then
       die "离线安装不能配置 GitHub 代理"
     fi
     MIRROR=
-    offline_required=1
   fi
   if ((!uninstall && !offline_required)); then setup_mirror "$plan"; fi
   if [[ "${WOWTYPE_SYSTEM:-$(uname -s)}" == Darwin ]]; then
@@ -883,6 +992,9 @@ main() {
     return
   fi
   select_platform "$uninstall"
+  if ((commercial_host && !uninstall)) && ! commercial_id "$ID"; then
+    die "厂商标识和包目标不一致，请用目标发行版的系统包管理器安装已校验的离线包"
+  fi
   if ((plan)); then
     local requested=${WOWTYPE_VERSION:-<版本>}
     printf '系统：%s %s\n包基线：%s\n包管理器：%s\n仓库：%s\n包文件：%s\n' \
@@ -901,6 +1013,7 @@ main() {
     return
   fi
   if ((offline_required)); then
+    [[ -n "$OFFLINE_DIR" ]] || die "系统强制离线；请用 --offline-dir 指定已校验的本地包目录"
     case "$manager" in
       apt-get|dnf|pacman) ;;
       *) die "此安装入口尚未支持 $manager 的离线事务，请使用系统包管理器安装本地软件包" ;;

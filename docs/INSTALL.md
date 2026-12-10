@@ -32,6 +32,8 @@ openSUSE Leap、RHEL / Rocky / AlmaLinux 也需要先核对 Fcitx 5 和 libadwai
 
 ## 一键安装与升级
 
+个人 Fork 在检测到商业信创发行版或管理员强制离线标记时，只接受离线软件包。deepin、openKylin、Ubuntu Kylin 等社区版默认沿用原网络行为，也可主动选择离线安装。管理员可以在可信的 root 所有、非组和其他用户可写的 `/etc/wowtype` 目录中使用 `offline-required` 标记文件。
+
 在无法联网或希望使用本地软件包时，可为支持该安装事务的 Linux 发行版提供匹配的包、`SHA256SUMS` 和已准备好的依赖。选择该方式时，安装器不会查询版本、下载包或刷新软件源：
 
 ```bash

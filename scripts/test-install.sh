@@ -571,6 +571,25 @@ assert_log 'apt-get --no-download --no-install-recommends --simulate install'
 assert_log 'wowtype_0.3.8_ubuntu24.04_amd64.deb'
 [[ ! -s "$work/fetches" ]] || fail 'Ubuntu offline install attempted a download'
 pass 'explicit offline installation also works on ordinary Ubuntu'
+
+(
+  source "$root/install.sh"
+  host="$work/policy-host"
+  mkdir -p "$host/etc" "$host/usr/lib"
+  for id in alinux bclinux ctyunos euleros kos kylin kylin-desktop kylinsecos newstartos nfsdesktop tencentos uniontech uniontechos uos; do
+    printf ' ID = " %s " \n' "${id^^}" > "$host/etc/os-release"
+    commercial_install_host "$host" || fail "商业发行版未命中：$id"
+  done
+  for id in deepin openkylin openeuler anolis ubuntu-kylin debian rhel; do
+    printf 'ID=%s\nID_LIKE="kylin debian"\n' "$id" > "$host/etc/os-release"
+    if commercial_install_host "$host"; then fail "社区或其他发行版被误判：$id"; fi
+  done
+  printf 'ID=kylin\n' > "$host/usr/lib/os-release"
+  if commercial_install_host "$host"; then fail '厂商文件意外覆盖存在的主标识'; fi
+  rm "$host/etc/os-release"
+  commercial_install_host "$host" || fail '缺少主标识时未回退到厂商文件'
+)
+pass 'bootstrap identifies matching commercial IDs without inheriting an upstream identity'
 plan $'ID=ubuntu\nVERSION_ID="24.04"\nNAME="Ubuntu"\nPRETTY_NAME="Ubuntu 24.04"' wowtype_0.3.8_ubuntu24.04_amd64.deb apt-get 'generic Ubuntu remains online-compatible'
 rejected $'ID=uos\nVERSION_ID="20"' '尚未验证' 'UOS 20 remains outside the V25 offline target'
 reset $'ID=uos\nVERSION_ID="25"'
