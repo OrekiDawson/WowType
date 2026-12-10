@@ -18,6 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use wowtype_platform_policy::{NetworkPolicy, OFFLINE_MODE_MESSAGE};
 
 use crate::crypto::{envelope_sender, DeviceId, GroupKeys, NONCE_LEN};
 use crate::lan::{self, Peers};
@@ -37,6 +38,7 @@ const IDLE_POLL: Duration = Duration::from_secs(60);
 /// 刚收到的内容外壳写进系统剪贴板以后会被当成「本机刚复制的」报回来：这么久以内认得出来、不往回发。
 const ECHO_WINDOW: Duration = Duration::from_secs(600);
 const TICK: Duration = Duration::from_millis(200);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -182,6 +184,10 @@ impl Default for Service {
 
 impl Service {
     pub fn new() -> Self {
+        Self::with_policy(NetworkPolicy::current)
+    }
+
+    fn with_policy(read_policy: impl Fn() -> NetworkPolicy + Send + 'static) -> Self {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner::default()),
             peers: Mutex::new(Peers::default()),
@@ -191,7 +197,7 @@ impl Service {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("wowtype-sync".to_string())
-                .spawn(move || manage(shared, inbox))
+                .spawn(move || manage(shared, inbox, read_policy))
                 .ok()
         };
         Self {
@@ -203,24 +209,6 @@ impl Service {
 
     /// 照设置起停。不阻塞；设置没变时什么都不做。
     pub fn configure(&self, config: Config) {
-        self.configure_with_policy(config, wowtype_platform_policy::NetworkPolicy::current());
-    }
-
-    fn configure_with_policy(
-        &self,
-        config: Config,
-        policy: wowtype_platform_policy::NetworkPolicy,
-    ) {
-        let mut config = config;
-        if !policy.allows_network() {
-            // Clear every network-capable option before the manager can read
-            // pairing/relay credentials or create LAN sockets.
-            config.enabled = false;
-            config.lan = false;
-            config.relay_url.clear();
-            config.relay_key_file = None;
-            config.extra_targets.clear();
-        }
         let _ = self.commands.send(Command::Configure(Box::new(config)));
     }
 
@@ -289,15 +277,21 @@ fn now_ms() -> u64 {
 /// 正在跑的一组线程。
 struct Run {
     stop: Arc<AtomicBool>,
-    canceller: Arc<Canceller>,
+    relay_cancel: Arc<Canceller>,
+    send_cancel: Arc<Canceller>,
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Run {
     fn stop(self, shared: &Shared) {
         self.stop.store(true, Ordering::SeqCst);
-        self.canceller.cancel();
-        shared.inner.lock().unwrap().outgoing = None;
+        self.relay_cancel.cancel();
+        self.send_cancel.cancel();
+        {
+            let mut inner = shared.inner.lock().unwrap();
+            inner.outgoing = None;
+            inner.pending.clear();
+        }
         for thread in self.threads {
             let _ = thread.join();
         }
@@ -311,42 +305,71 @@ fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn manage(shared: Arc<Shared>, inbox: Receiver<Command>) {
+fn manage(
+    shared: Arc<Shared>,
+    inbox: Receiver<Command>,
+    read_policy: impl Fn() -> NetworkPolicy,
+) {
     let mut config: Option<Config> = None;
     let mut run: Option<Run> = None;
     let mut seen_stamp = None;
+    let mut seen_policy = NetworkPolicy::Allowed;
+    let mut last_refresh = Instant::now();
     loop {
-        let command = match inbox.recv_timeout(Duration::from_secs(2)) {
-            Ok(command) => Some(command),
-            Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(Command::Shutdown),
+        let timeout = if config.as_ref().is_some_and(|config| config.enabled) {
+            REFRESH_INTERVAL.saturating_sub(last_refresh.elapsed())
+        } else {
+            REFRESH_INTERVAL
         };
-        let restart = match command {
-            Some(Command::Shutdown) => {
+        let changed = match inbox.recv_timeout(timeout) {
+            Ok(Command::Configure(new)) => {
+                let changed = config.as_ref() != Some(&*new);
+                config = Some(*new);
+                changed
+            }
+            Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 if let Some(run) = run.take() {
                     run.stop(&shared);
                 }
                 return;
             }
-            Some(Command::Configure(new)) => {
-                let changed = config.as_ref() != Some(&*new);
-                config = Some(*new);
-                changed
-            }
-            // 设置界面配好对、取消配对：配对文件变了就照新的来
-            None => config
-                .as_ref()
-                .is_some_and(|c| c.enabled && stamp(&c.state_file) != seen_stamp),
+            Err(RecvTimeoutError::Timeout) => false,
         };
-        if !restart {
+
+        let Some(config) = config.as_ref() else { continue };
+        if !changed && (!config.enabled || last_refresh.elapsed() < REFRESH_INTERVAL) {
+            continue;
+        }
+        last_refresh = Instant::now();
+
+        // 配对文件和系统策略都在管理线程检查，离线时不读取配对文件或中转口令。
+        let policy = read_policy();
+        let current_stamp = if policy.allows_network() && config.enabled {
+            stamp(&config.state_file)
+        } else {
+            None
+        };
+        if !changed && policy == seen_policy && current_stamp == seen_stamp {
             continue;
         }
         if let Some(run) = run.take() {
             run.stop(&shared);
         }
-        let config = config.as_ref().expect("刚设置过");
-        seen_stamp = stamp(&config.state_file);
-        run = start(&shared, config);
+        // 等旧线程退出时策略可能又改了，重新启动前再核对一次。
+        seen_policy = read_policy();
+        seen_stamp = current_stamp;
+        if seen_policy.allows_network() {
+            run = start(&shared, config);
+        } else {
+            seen_stamp = None;
+            let mut inner = shared.inner.lock().unwrap();
+            inner.last_observed = None;
+            inner.pending.clear();
+            inner.status = Status {
+                error: Some(OFFLINE_MODE_MESSAGE.to_string()),
+                ..Status::default()
+            };
+        }
     }
 }
 
@@ -397,7 +420,8 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
     };
     let keys = GroupKeys::derive(&group_key);
     let stop = Arc::new(AtomicBool::new(false));
-    let canceller = Arc::new(Canceller::default());
+    let relay_cancel = Arc::new(Canceller::default());
+    let send_cancel = Arc::new(Canceller::default());
     let (outgoing, to_send) = channel::<String>();
     inner.outgoing = Some(outgoing);
     drop(inner);
@@ -440,7 +464,7 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
     }
     if let Some(relay) = relay.clone() {
         let ctx = Arc::clone(&context);
-        let canceller = Arc::clone(&canceller);
+        let canceller = Arc::clone(&relay_cancel);
         spawn(
             "wowtype-sync-relay",
             Box::new(move || relay_loop(&ctx, relay, &canceller)),
@@ -448,14 +472,16 @@ fn start(shared: &Arc<Shared>, config: &Config) -> Option<Run> {
     }
     {
         let ctx = Arc::clone(&context);
+        let canceller = Arc::clone(&send_cancel);
         spawn(
             "wowtype-sync-send",
-            Box::new(move || send_loop(&ctx, to_send, relay)),
+            Box::new(move || send_loop(&ctx, to_send, relay, &canceller)),
         );
     }
     Some(Run {
         stop,
-        canceller,
+        relay_cancel,
+        send_cancel,
         threads,
     })
 }
@@ -542,7 +568,12 @@ impl Context {
     }
 }
 
-fn send_loop(ctx: &Context, to_send: Receiver<String>, relay: Option<Relay>) {
+fn send_loop(
+    ctx: &Context,
+    to_send: Receiver<String>,
+    relay: Option<Relay>,
+    canceller: &Canceller,
+) {
     loop {
         let text = match to_send.recv_timeout(TICK) {
             Ok(text) => text,
@@ -557,15 +588,20 @@ fn send_loop(ctx: &Context, to_send: Receiver<String>, relay: Option<Relay>) {
         // 先走局域网（马上到），再走中转服务（要起 curl，慢一点）
         let peers = ctx.shared.peers.lock().unwrap().alive();
         for addr in peers {
+            if ctx.stopped() {
+                return;
+            }
             let _ = lan::send_frame(addr, &envelope);
         }
         if let Some(relay) = &relay {
-            match relay.push(&ctx.keys.channel, &envelope) {
+            match relay.push_with_cancel(&ctx.keys.channel, &envelope, Some(canceller)) {
                 Ok(_) => ctx.relay_status(RelayStatus::Ok),
                 Err(e) => ctx.relay_status(RelayStatus::Error(e.to_string())),
             }
         }
-        ctx.shared.inner.lock().unwrap().status.sent += 1;
+        if !ctx.stopped() {
+            ctx.shared.inner.lock().unwrap().status.sent += 1;
+        }
     }
 }
 
@@ -775,25 +811,65 @@ mod tests {
     }
 
     #[test]
-    fn offline_platform_cancels_saved_clipboard_network_configuration() {
+    fn offline_platform_does_not_load_saved_clipboard_network_configuration() {
         let dir = Dir::new("offline-policy");
         let mut config = device(&dir, "离线设备", [6u8; 32]);
-        let key_file = dir.0.join("relay.key");
-        std::fs::write(&key_file, "must-not-be-read\n").unwrap();
+        std::fs::write(&config.state_file, "无效的配对文件").unwrap();
         config.relay_url = "https://relay.invalid".into();
-        config.relay_key_file = Some(key_file);
-        config.lan = true;
+        config.relay_key_file = Some(dir.0.join("relay.key"));
 
-        let service = Service::new();
-        service.configure_with_policy(
-            config,
-            wowtype_platform_policy::NetworkPolicy::OfflineRequired,
-        );
-        assert!(wait_for(|| {
+        let service = Service::with_policy(|| NetworkPolicy::OfflineRequired);
+        service.configure(config);
+        let status = wait_for(|| {
             let status = service.status();
-            (!status.enabled && !status.lan && status.lan_port == 0).then_some(())
+            status.error.is_some().then_some(status)
         })
-        .is_some());
+        .expect("管理线程应报告离线限制");
+        assert_eq!(status.error.as_deref(), Some(OFFLINE_MODE_MESSAGE));
+        assert!(!status.enabled && !status.lan && !status.paired);
+        assert_eq!(status.lan_port, 0);
+        assert_eq!(status.relay, RelayStatus::Off);
+        service.shutdown();
+    }
+
+    #[test]
+    fn live_policy_change_stops_clipboard_discovery_without_reconfigure() {
+        let dir = Dir::new("offline-policy-live");
+        let config = device(&dir, "配对设备", [6u8; 32]);
+        let discovery_port = config.lan_port;
+        let offline = Arc::new(AtomicBool::new(false));
+        let read_offline = Arc::clone(&offline);
+        let service = Service::with_policy(move || {
+            if read_offline.load(Ordering::SeqCst) {
+                NetworkPolicy::OfflineRequired
+            } else {
+                NetworkPolicy::Allowed
+            }
+        });
+        service.configure(config);
+
+        let port = wait_for(|| {
+            let port = service.status().lan_port;
+            (port != 0).then_some(port)
+        }).expect("局域网收信应先启动");
+        assert!(std::net::TcpStream::connect(local(port)).is_ok());
+        wait_for(|| {
+            match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)) {
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => Some(()),
+                _ => None,
+            }
+        }).expect("局域网广播监听应先启动");
+
+        offline.store(true, Ordering::SeqCst);
+        let status = wait_for(|| {
+            let status = service.status();
+            (status.error.as_deref() == Some(OFFLINE_MODE_MESSAGE)).then_some(status)
+        }).expect("管理线程应主动停止同步");
+        assert!(!status.enabled && !status.lan);
+        assert_eq!(status.lan_port, 0);
+        assert!(std::net::TcpStream::connect_timeout(&local(port), TICK).is_err());
+        assert!(UdpSocket::bind((Ipv4Addr::UNSPECIFIED, discovery_port)).is_ok());
+        assert!(!service.observe("离线后不发送"));
         service.shutdown();
     }
 
