@@ -1316,9 +1316,14 @@ dependencies = [
  "anyhow",
  "libc",
  "serde_json",
+ "wowtype-platform-policy",
  "wowtype-sync",
  "wowtype-voice",
 ]
+
+[[package]]
+name = "wowtype-platform-policy"
+version = "0.1.0"
 
 [[package]]
 name = "wowtype-sync"
@@ -1332,6 +1337,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spake2",
+ "wowtype-platform-policy",
 ]
 
 [[package]]
@@ -1340,6 +1346,7 @@ version = "0.7.18"
 dependencies = [
  "anyhow",
  "cpal",
+ "wowtype-platform-policy",
 ]
 
 [[package]]

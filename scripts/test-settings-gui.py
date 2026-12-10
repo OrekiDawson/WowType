@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import traceback
+from types import SimpleNamespace
 
 sys.stdout.reconfigure(line_buffering=True)
 errors = []
@@ -46,8 +47,10 @@ if _fcitx5_on_bus():
 
 # 会改设置、加自定义词：放到临时目录里，不动本机的
 home = tempfile.mkdtemp(prefix="wowtype-gui-test-")
+relay_key_file = os.path.join(home, "sync-relay.key")
 os.environ.update(HOME=home, XDG_CONFIG_HOME=f"{home}/.config", XDG_DATA_HOME=f"{home}/.local/share",
-                  XDG_CACHE_HOME=f"{home}/.cache", XDG_STATE_HOME=f"{home}/.local/state")
+                  XDG_CACHE_HOME=f"{home}/.cache", XDG_STATE_HOME=f"{home}/.local/state",
+                  WOWTYPE_SYNC_RELAY_KEY_FILE=relay_key_file)
 
 # 五笔码表放进数据目录：「五笔输入」能选（没有码表时灰掉，下面也试）
 wubi_table = f"{home}/.local/share/wowtype/wubi86.tsv"
@@ -107,17 +110,73 @@ def check(condition, message):
 
 
 ran = []
+startup_deadline = time.monotonic() + 20
+slow_policy = os.environ.get("WOWTYPE_TEST_SLOW_POLICY") == "1"
+loading_observed = []
+if slow_policy:
+    # 模拟策略工具慢响应，验证等待时 GTK 主循环仍可处理事件。
+    app_globals = ns["SettingsApp"].do_activate.__globals__
+    original_policy = app_globals["network_allowed"]
+    delayed = []
+    def slow_network_policy():
+        if not delayed:
+            delayed.append(True)
+            time.sleep(1.5)
+        return original_policy()
+    app_globals["network_allowed"] = slow_network_policy
+
+
+def activate_without_page(app):
+    options = GLib.VariantDict.new(None)
+    app.do_command_line(SimpleNamespace(get_options_dict=lambda: options))
+
+
+def observe_loading(app):
+    if app.policy_window is not None and app.policy_window.get_visible():
+        loading_observed.append(True)
+        activate_without_page(app)
+        return GLib.SOURCE_REMOVE
+    return time.monotonic() < startup_deadline
 
 
 def run(app):
-    ran.append(True)
     win = app.props.active_window
-    if win is None:
+    if win is None or win is app.policy_window:
+        if time.monotonic() < startup_deadline:
+            return GLib.SOURCE_CONTINUE
         errors.append("设置窗口没打开")
         app.quit()
         return GLib.SOURCE_REMOVE
+    ran.append(True)
+    if slow_policy:
+        def startup_page():
+            check(loading_observed, "等待联网策略时 GTK 主循环未响应")
+            check(win.stack.get_visible_child_name() == "translate", "无参数激活覆盖了指定页面")
+            win.show_page("input")
+            activate_without_page(app)
+            check(win.stack.get_visible_child_name() == "input", "无参数激活重复打开了旧页面")
+        step("等待联网策略时保留指定页面", startup_page)
     for page in ("general", "input", "emoji", "voice", "translate", "words", "stats", "update"):
         step(f"打开「{page}」页", lambda p=page: win.show_page(p))
+
+    def offline_mode():
+        row = win.offline_row
+        if not row.get_sensitive():
+            check(row.get_active(), "强制离线开关应为开启状态")
+            check("离线" in row.get_subtitle() or "网络策略" in row.get_subtitle(),
+                  "没有说明联网限制原因")
+            return
+        win.show_page("general")
+        row.set_active(True)
+        check(pump_until(lambda: row.get_sensitive() and "已开启离线模式" in row.get_subtitle()),
+              "启用个人离线后界面状态没有更新")
+        check(ns["query_network_policy"]() == (False, "已开启离线模式，联网功能不可用"),
+              "个人离线没有持久化到共享策略")
+        row.set_active(False)
+        check(pump_until(lambda: row.get_sensitive() and not row.get_active()), "关闭个人离线没有生效")
+        check(ns["query_network_policy"]()[0], "未恢复默认网络策略")
+        check(win.check_button.get_sensitive(), "关闭离线后仍不能手动检查更新")
+    step("共享离线策略与个人开关", offline_mode)
 
     def spin():
         win.page_row.set_value(7)
@@ -325,12 +384,16 @@ def run(app):
         scope["test_translate"] = lambda base, key, model, target="en", text="你好", formal=False: (
             calls.append((base, key, model)) or ("Hello", 0.3))
         try:
-            win.bili_test_button.emit("clicked")
-            check(pump_until(lambda: "Hello" in (win.bili_test_row.get_subtitle() or "")),
-                  f"测试连接没出结果：{win.bili_test_row.get_subtitle()}")
+            if ns["network_allowed"]():
+                win.bili_test_button.emit("clicked")
+                check(pump_until(lambda: "Hello" in (win.bili_test_row.get_subtitle() or "")),
+                      f"测试连接没出结果：{win.bili_test_row.get_subtitle()}")
+                check(calls == [(ns["BILIBILI_URL"], "", "Index-Translate-9B")], f"测试连接发的不对：{calls}")
+            else:
+                check(not win.bili_test_button.is_sensitive(), "强制离线时测试连接仍可点击")
+                check("联网功能" in (win.bili_test_row.get_subtitle() or ""), "没有说明联网功能不可用的原因")
         finally:
             scope["test_translate"] = real
-        check(calls == [(ns["BILIBILI_URL"], "", "Index-Translate-9B")], f"测试连接发的不对：{calls}")
         # 换回自定义：框里的地址、模型照原样写回
         engine.set_selected(2)
         check(win.values["TranslateBaseUrl"] == "https://api.example.com/v1"
@@ -377,6 +440,9 @@ def run(app):
     dialog("下载离线翻译模型（取消）", lambda: win.on_local_download(None))
 
     def local_upgrade():
+        if not ns["network_allowed"]():
+            print("skip 翻译模型联网升级（当前系统强制离线）")
+            return
         # 升级前下载过上一代翻译模型：照旧算下载好了，按钮变成「升级」，确认框能取消
         models = ns["MODELS_DIR"]
         os.makedirs(models, exist_ok=True)
@@ -446,6 +512,26 @@ def run(app):
     def clipboard_sync():
         # 跨设备复制粘贴：设置界面这台和命令行起的两台「设备」真配一次对（都在本机，直接连，不靠广播）
         import subprocess
+
+        # 本地凭据文件的保存权限和清理不依赖联网；离线发行版也应覆盖这部分。
+        key_file = ns["SYNC_RELAY_KEY_FILE"]
+        if not ns["network_allowed"]():
+            ns["write_translate_key"]("relay-token", key_file)
+        else:
+            win.sync_token_row.set_text("relay-token")
+            pump(0.8)
+        check(open(key_file).read() == "relay-token\n" and os.stat(key_file).st_mode & 0o777 == 0o600,
+              "访问口令没存成只有自己能读的文件")
+        if not ns["network_allowed"]():
+            ns["write_translate_key"]("", key_file)
+        else:
+            win.sync_token_row.set_text("")
+            pump(0.8)
+        check(not os.path.exists(key_file), "口令清空以后文件应该删掉")
+
+        if not ns["network_allowed"]() or os.environ.get("WOWTYPE_HARNESS_SKIP_SYNC") == "1":
+            print("skip 跨设备复制粘贴（当前平台按产品策略强制离线）")
+            return
         tool = ns["sync_tool"]()
         if not tool:
             print("skip 跨设备复制粘贴（没有 wowtype-sync）")
@@ -511,14 +597,14 @@ def run(app):
         keys = {json.load(open(path, encoding="utf-8"))["group_key"] for path in (state_file, other, third)}
         check(len(keys) == 1 and None not in keys, "三台设备的组密钥不一样")
 
-        # 3. 中转服务的访问口令单独存 0600 的文件；地址不对时测试说得出原因（不联网）
-        win.sync_token_row.set_text("relay-token")
-        pump(0.8)
-        key_file = ns["SYNC_RELAY_KEY_FILE"]
-        check(open(key_file).read() == "relay-token\n" and os.stat(key_file).st_mode & 0o777 == 0o600,
-              "访问口令没存成只有自己能读的文件")
+        # 3. 地址不对时测试说得出原因（不联网）
         win.on_sync_ping(None)
         check(not win.sync_busy, "没填地址不该去测")
+        # 用非 HTTPS 地址验证协议拒绝时，先重新提供凭据，确保测试的是地址校验。
+        win.sync_token_row.set_text("relay-token")
+        check(pump_until(lambda: os.path.exists(key_file), 15), "测试无效地址前口令未写入隔离文件")
+        with open(key_file, encoding="utf-8") as f:
+            check(f.read() == "relay-token\n", "测试无效地址前口令写入内容不对")
         win.sync_relay_row.set_text("http://relay.example.com")
         win.on_sync_ping(None)
         check(pump_until(lambda: not win.sync_busy, 30), "测试中转服务一直没结果")
@@ -527,7 +613,6 @@ def run(app):
         win.sync_relay_row.set_text("")
         win.sync_token_row.set_text("")
         pump(0.8)
-        check(not os.path.exists(key_file), "口令清空以后文件应该删掉")
 
         # 4. 取消配对：只动这台
         for w in new_windows(win, lambda: win.on_sync_unpair(None)):
@@ -646,7 +731,34 @@ def run(app):
         with open(target, encoding="utf-8") as f:
             check("测试" in f.read(), "导出的文件里没有刚加的自定义词")
     step("导出自定义词（保存）", export_words)
-    step("打开网址", lambda: win.open_url("https://example.invalid/"))
+    def offline_link():
+        policy_globals = win.open_url.__func__.__globals__
+        original = policy_globals["network_allowed"]
+        original_query = policy_globals["query_network_policy"]
+        original_toast = win.toast
+        notices = []
+        try:
+            policy_globals["network_allowed"] = lambda: False
+            url = "https://example.invalid/licence"
+            info = win.info_button("授权说明", [("许可证", url)])
+            box = info.get_popover().get_child()
+            address = box.get_last_child()
+            check(isinstance(address, Gtk.Label) and address.get_selectable(), "离线页面应提供可复制地址")
+            check(url in address.get_text(), "离线地址应完整显示")
+            policy_globals["network_allowed"] = lambda: True
+            policy_globals["query_network_policy"] = lambda: (False, "强制离线")
+            win.toast = notices.append
+            info = win.info_button("授权说明", [("许可证", url)])
+            link = info.get_popover().get_child().get_last_child()
+            check(isinstance(link, Gtk.LinkButton), "初始在线布局应保留链接")
+            check(link.emit("activate-link"), "应由 WowType 拦截外部链接")
+            pump(0.5)
+            check(notices == ["强制离线"], "点击链接应重新检查联网策略")
+        finally:
+            win.toast = original_toast
+            policy_globals["network_allowed"] = original
+            policy_globals["query_network_policy"] = original_query
+    step("离线时显示可复制地址", offline_link)
     step("用编辑器打开自定义词", win.on_open_custom)
     pump(1)
     app.quit()
@@ -654,8 +766,12 @@ def run(app):
 
 
 app = ns["SettingsApp"]()
-app.connect("activate", lambda a: GLib.timeout_add(800, run, a))
-app.run(["wowtype-config"])
+arguments = ["wowtype-config"]
+if slow_policy:
+    arguments.append("--page=translate")
+    GLib.timeout_add(200, observe_loading, app)
+GLib.timeout_add(200, run, app)
+app.run(arguments)
 if not ran:
     errors.append("设置窗口没打开就退出了")
 print(f"\n{len(errors)} 个报错")
