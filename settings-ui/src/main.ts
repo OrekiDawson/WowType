@@ -1126,7 +1126,6 @@ function generalPage() {
   <section class="card"><h2>${t("group.inputBehavior")}</h2>
     ${selectRow("InitialMode", "field.initialMode", "", [["Chinese","option.chinese"],["English","option.english"],["Last","option.lastUsed"]], settings.initialMode)}
     ${selectRow("WindowMode", "field.windowMode", "help.windowMode", [["Same","option.sameAsInput"],["Chinese","option.chinese"],["English","option.english"]], settings.windowMode)}
-  <p class="font-credit">${t("general.fontCredit")}</p>
   </section>`;
 }
 
@@ -1156,6 +1155,7 @@ function updatePage() {
     <div class="setting-row" data-setting="ManualUpdate" tabindex="-1">
       <span class="row-copy"><span class="row-title">${t("update.installed")}</span>
         <span class="row-help">${escape(installedVersion === undefined ? t("update.readingVersion") : installedVersion || t("update.unknownVersion"))}</span>
+        <span class="row-help">${t("update.fontCredit")}</span>
       </span>
       <button type="button" class="md3-update-button" id="manual-update" ${!networkAllowed || checking ? "disabled" : ""}>
         ${icon("refresh")}${t(updateState.kind === "error" ? "update.retry" : "update.check")}
