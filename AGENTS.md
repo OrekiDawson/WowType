@@ -2,6 +2,11 @@
 
 本文件适用于个人 Fork 的开发与对上游的贡献。继承已有全局规则及当前 Goal；本文件集中定义个人 Fork 长期规则，并继承适用的全局规范。完整任务范围见 [docs/TASKBOOK.md](docs/TASKBOOK.md)。本文件仅保留在个人 Fork，不随产品 PR 提交上游。
 
+## 设备调度与平台验收
+
+- 继承[用户级长期规则快照](.governance/user-rules.md#开发设备与平台验收)。优先在 Windows 台式机和 Debian 笔记本原生开发并验收输入、设置、候选窗及安装。Debian 笔记本不可用时才使用 WSL2 临时接管，保留原生 Linux 桌面验收要求。
+- 保留 macOS 支持、构建目标和现有 CI/CD。日常编译、自动化测试和打包由 GitHub Actions 执行。GUI、系统输入法集成及 Apple Silicon 正式验收使用真实 Mac，未执行项记为 NOT RUN。退役的 VMware + OC4VM 节点不再使用、维护或等待。真实 Mac 经用户授权后才可购买或租用，届时接入 Twinny 跨设备 Agent 调度。
+
 ## 上游同步与薄 Fork 治理（P0，长期强制）
 
 - 活动 Goal 启动、恢复及每小时规则刷新时检查 upstream/main 与个人 main 的实际 SHA、共同祖先及有效差异；上游更新后优先评估同步，涉及当前任务的兼容性阻断先修复再扩展功能。无变化不重复审查，不因无关上游变更阻塞独立任务。
