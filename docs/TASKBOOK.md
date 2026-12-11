@@ -22,7 +22,7 @@
 
 ### 持续交付与资源调度
 
-- 在创建 Fork PR 前按 [AGENTS.md 的 Fork 配额](../AGENTS.md#主干审查基线与原子交付) 核对 `OrekiDawson/WowType` 的全部开放 PR。达到上限时先收口现有 Fork PR，继续推进上游同步、贡献与开发。
+- 创建或重新打开 Fork PR 由总控串行执行，按 [AGENTS.md 的 Fork 配额](../AGENTS.md#主干审查基线与原子交付) 核对 `OrekiDawson/WowType` 的全部开放 PR，并在操作后回读 GitHub 状态。达到上限时先收口现有 Fork PR，继续推进上游同步、贡献与开发。
 
 - 每 15–30 分钟检查可提交真实增量，有则及时提交推送；每小时重读任务书和 AGENTS.md，整点前后约 5 分钟将成果推送并更新对应 PR，未完成标注 Draft/WIP。仅清理已确认远端保存、无未提交内容、无活动任务或其他 Agent 使用的本机工作树，不强删或抢占，不制造空提交。
 
