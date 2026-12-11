@@ -22,6 +22,8 @@
 
 ### 持续交付与资源调度
 
+- 按[设备调度与平台验收](../AGENTS.md#设备调度与平台验收)优先推进 Windows 和 Debian 原生版本。Debian 笔记本不可用时才由 WSL2 接管。macOS 的编译、自动化测试和打包继续走 GitHub Actions，未执行的 GUI、系统集成及 Apple Silicon 实机检查记为 NOT RUN。VMware macOS 已退役，真实 Mac 后续按授权接入 Twinny 调度。继续现有 Goal、累计计时和交付目标。
+
 - 创建或重新打开 Fork PR 由总控串行执行，按 [AGENTS.md 的 Fork 配额](../AGENTS.md#主干审查基线与原子交付) 核对 `OrekiDawson/WowType` 的全部开放 PR，并在操作后回读 GitHub 状态。达到上限时先收口现有 Fork PR，继续推进上游同步、贡献与开发。
 
 - 每 15–30 分钟检查可提交真实增量，有则及时提交推送；每小时重读任务书和 AGENTS.md，整点前后约 5 分钟将成果推送并更新对应 PR，未完成标注 Draft/WIP。仅清理已确认远端保存、无未提交内容、无活动任务或其他 Agent 使用的本机工作树，不强删或抢占，不制造空提交。
@@ -76,15 +78,16 @@
 
 | 环境 | 主要验证 |
 |---|---|
-| Fedora 45 KDE Wayland（AMD64） | Linux 虚拟机代表桌面、Fcitx5、Wayland、自动启动、设置与候选窗 |
+| Debian 笔记本（原生 AMD64） | Linux 日常开发和验收，覆盖 Fcitx5、KDE、设置、候选窗与安装 |
+| Fedora 45 KDE Wayland（AMD64） | 按改动补充 Fedora、Fcitx5、Wayland 和自动启动专项验收 |
 | Ubuntu GNOME Wayland（一个合适版本） | GNOME Shell、输入法协议及相关扩展 |
 | 统信 UOS V25（DDE，优先 AMD64） | 国产 DDE 桌面代表：输入法启用、实际中文上屏、设置与候选窗 |
 | 银河麒麟桌面操作系统 V11（优先 AMD64） | 国产麒麟桌面代表：实际桌面及显示协议、输入法框架、安装和中文上屏 |
 | XFCE X11（一个合适发行版） | X11 与传统桌面交互 |
 | Linux ARM64（一个代表环境） | ARM64 编译、安装与必要运行；不重复所有桌面 |
 | Windows 11 AMD64（当前 Host） | 原生 TSF、安装升级、设置与候选窗 |
-| macOS Intel（当前可用 x86_64 环境） | InputMethodKit、安装、设置、候选窗 |
-| macOS ARM64（GitHub Runner 或合法可用真实环境） | InputMethodKit、安装、设置、候选窗 |
+| macOS Intel / ARM64（GitHub Actions） | 按现有构建目标记录编译、自动化测试及打包 |
+| macOS 真实 Mac（Apple Silicon 正式验收） | InputMethodKit、安装与系统集成、设置及候选窗，未执行项记为 NOT RUN |
 
 上表是代表性验收池，不是每个 PR 的全量必跑矩阵。四个 P0 目标架构为 Windows AMD64、Linux AMD64、Linux ARM64、macOS ARM64。macOS Intel 等已有支持不自动撤销；不能把未具备相应环境的 GUI 验证标为通过。GNOME 42 与 45+ 扩展能力存在已知差异，按实际涉及的扩展功能做最小专项检查，不重复整套业务测试。 UOS V25 取代 deepin 的常规 DDE GUI 代表位置；相同行为不重复测试。银河麒麟 V11 与 openKylin、Ubuntu Kylin 不混同，不能互相冒充实测。官方产品资料：UOS V25 https://www.uniontech.com/news-info/2879.html；银河麒麟 V11 https://www.kylinos.cn/productPc/desktop/desktopMainV11/ 。实际桌面环境、显示协议、Fcitx5/其他输入框架、软件包格式与 ABI 以真实系统为准，不预设兼容。合法官方镜像或授权环境不可得时标 BLOCKED，不以其他发行版测试代替，也不无限阻塞无关 PR。
 
@@ -196,7 +199,7 @@ Windows [浮动输入法状态栏](设置中心设计.md#windows-浮动输入法
 
 ## 11. P0：真实跨平台验收
 
-当前真实验收安排：Windows 11 AMD64 主机、Linux AMD64 虚拟机、macOS Intel（x86_64）；macOS ARM64 使用可用 Runner 做适用构建与测试，真实设备验收后续补齐；Linux ARM64 采用适用既有 CI 或代表环境，Windows ARM、Linux ARM 不优先扩展额外桌面验收，但不取消原有支持和发布门禁。Runner/headless 不能冒充原生真实交互；代表桌面按改动验收。Actions 截图必须来自实际运行界面，保留真实证据，不提交临时脚本。
+当前优先验收 Windows 11 AMD64 台式机与原生 Debian AMD64 笔记本。macOS Intel 和 ARM64 沿用适用的 GitHub Actions 构建、自动化测试及打包。macOS GUI、系统集成和 Apple Silicon 实机项目待真实 Mac 后验证，未执行项记为 NOT RUN。Linux ARM64 采用适用既有 CI 或代表环境，Windows ARM、Linux ARM 不优先扩展额外桌面验收，保留原有支持和发布门禁。代表桌面按改动验收。Actions 截图必须来自实际运行界面，保留真实证据，不提交临时脚本。
 
 验收路径：安装 → 首次启用 → 正常输入 → 候选窗 → 设置及即时生效 → 代表应用 → 升级 → 卸载与数据保留。Git 同步另验默认关闭、凭据、备份/恢复、失败保护与并发。只运行对应改动需要的部分，正式发布完成必要整体验收。 按商业、社区、其他和未知身份增加共享网络策略及真实网络边界验证：可靠发行版识别、普通 Linux 不误禁、首次启动/后台/手动/IPC/导入旧配置的全部联网入口拒绝、离线时无 DNS、局域网、公网、TCP/UDP 回环、网络监听和代发请求（对实际网络路径使用模拟传输及隔离环境观察，不能仅断网后看失败）、本地输入/词库/剪贴板/备份恢复和离线安装升级通过。社区版另测默认联网和主动离线，管理员标记在各类别上独立验证。代表发行版和 Chromium 原生 Wayland、XWayland 双路径见 Linux 兼容性验收矩阵。缺少实际环境标 BLOCKED 或 NOT RUN。
 
@@ -218,4 +221,4 @@ README 作者化、保持上游署名，安装/更新/文档链接指向实际�
 
 ## 15. 立即执行
 
-立即读取任务书、长期规则、当前远端状态与工作树；确认主干与实际 PR 目标、既有审查配置，优先收口队列并使治理规则安全进入个人 main。优先修阻断根因并落实商业信创强制离线共享门禁，按原子边界处理 Git 同步、设置中心及安装器；以最新 HEAD 验证输入、候选窗、安装及相关真实交互。当前先复现 Windows 主机、Linux VM、macOS x86 的适用验收；不重复已完成工作，不把未测试标 PASS。等待外部结果转入其他独立可执行任务，最终以可用功能及合格交付衡量，不重置 Goal。
+立即读取任务书、长期规则、当前远端状态与工作树；确认主干与实际 PR 目标、既有审查配置，优先收口队列并使治理规则安全进入个人 main。优先修阻断根因并落实商业信创强制离线共享门禁，按原子边界处理 Git 同步、设置中心及安装器；以最新 HEAD 验证输入、候选窗、安装及相关真实交互。先执行 Windows 台式机、Debian 笔记本的适用原生验收及已有 macOS CI。真实 Mac 到位前，未执行的 macOS GUI 和系统集成验收记为 NOT RUN。等待外部结果转入其他独立可执行任务，最终以可用功能及合格交付衡量，不重置 Goal。
