@@ -61,7 +61,7 @@
 
 - 个人 Fork 的 `main` 是唯一正式 CI/Kody 审查、合并及发行基线，先同步经确认的上游主干及个人长期规则；以最新远端 main 创建独立工作树和功能分支，PR 默认指向个人 main。向上游贡献的独立 PR 仍以上游 main 为基线；不得混入个人规则、CI 管理配置或其他未合并功能。只有真实前置依赖允许临时堆叠，明确依赖及解除条件，前置收口后更新基线并复核实际差异及审查覆盖；禁止为了触发 Kody 先合并未审业务、强推 main 或绕过保护。
 - 所有获授权 Agent 自主处理本人负责的全部当前及后续开放 Issue/PR；分诊、按用户影响与依赖排序、修复、测试、提交、推送、回复有效审查、合格合并、跟进 CD、依据事实关闭已完成或已被替代/取消的事项，无需逐项分配。不得冒充上游维护者、擅自合并无权限的上游 PR，或将仅用于内部验收的历史 PR 自动改为待合并；先核实分支目标和用户原意，保留成果及历史，按授权迁移为干净的 main 基线。
-- 仅统计 `OrekiDawson/WowType` 内全部 `Open` PR，最多 5 个，包含草稿、Dependabot 和普通 PR，无作者过滤。用 `gh api graphql -f query='query { repository(owner:"OrekiDawson", name:"WowType") { pullRequests(states:OPEN) { totalCount } } }' --jq '.data.repository.pullRequests.totalCount'` 精确计数。上游仓库的 PR 全部排除，包含本账号贡献。Fork 达到上限时停止新建 Fork PR，优先修复、审查和合并现有 Fork PR，保留有效 PR，成果可独立提交推送。上游同步、贡献和正常开发继续推进。每个 PR 锁定一个独立交付、验收和回滚目标，必要修复原位提交。
+- 仅统计 `OrekiDawson/WowType` 内全部 `Open` PR，最多 5 个，包含草稿、Dependabot 和普通 PR，无作者过滤。用 `gh api graphql -f query='query { repository(owner:"OrekiDawson", name:"WowType") { pullRequests(states:OPEN) { totalCount } } }' --jq '.data.repository.pullRequests.totalCount'` 精确计数。上游仓库的 PR 全部排除，包含本账号贡献。各设备将 Fork PR 的新建、重新打开交由总控聊天串行处理。每次操作前读取开放总数，操作后确认 GitHub 实际状态，再处理下一项。Fork 达到上限时停止新建 Fork PR，优先修复、审查和合并现有 Fork PR，保留有效 PR，成果可独立提交推送。上游同步、贡献和正常开发继续推进。每个 PR 锁定一个独立交付、验收和回滚目标，必要修复原位提交。
 - 开放时间自首次打开按实际墙钟累计。满 2 小时提升收口优先级并冻结非必要扩张；满 4 小时实际修复阻断、按门禁合入前置依赖，或安全拆分并保全成果。确因外部等待或必要长时验收而超期时，记录具体阻塞证据、恢复条件和下一步动作，并每小时复核。关闭重开、转 Draft 或新建替代 PR 均不重置计时。
 - 每 15–30 分钟检查真实增量，有则提交推送；每小时重读任务书与长期规则，每个整点前后约 5 分钟将真实成果推送至对应 PR（未完注明 Draft/WIP），Fork 满额时按本节规则处理。确认远端保存、工作树无未提交内容、无活动任务或其他 Agent 使用后清理本机独立工作树；禁止强删、重写历史、清理他人工作树或制造空提交。保留有效分支、PR 和恢复点。
 - 单个 PR、CI、Kody、平台或上游依赖的等待均是局部阻塞。等待期间继续已授权的独立任务。只有逐项核实全部剩余任务均有无法自行解除的硬阻塞时才报告全局 BLOCKED。发现条件恢复时，沿用同一 Goal、累计计时、工作树和有效结果，立即继续已授权开发。
