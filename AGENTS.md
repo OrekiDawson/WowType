@@ -5,7 +5,7 @@
 ## 设备调度与平台验收
 
 - 继承[用户级长期规则快照](.governance/user-rules.md#开发设备与平台验收)。优先在 Windows 台式机和 Debian 笔记本原生开发并验收输入、设置、候选窗及安装。Debian 笔记本不可用时才使用 WSL2 临时接管，保留原生 Linux 桌面验收要求。
-- 保留 macOS 支持、构建目标和现有 CI/CD。日常编译、自动化测试和打包由 GitHub Actions 执行。GUI、系统输入法集成及 Apple Silicon 正式验收使用真实 Mac，未执行项记为 NOT RUN。退役的 VMware + OC4VM 节点不再使用、维护或等待。真实 Mac 经用户授权后才可购买或租用，届时接入 Twinny 跨设备 Agent 调度。
+- 保留 macOS 支持、构建目标和现有 CI/CD。GitHub Actions 分开记录打包架构与实际运行测试的架构。GUI 和系统输入法集成在获准的真实 Mac 上验证，Apple Silicon 按正式门禁、Intel 按受影响范围验收，未执行项记为 NOT RUN。退役的 VMware + OC4VM 节点不再使用、维护或等待。真实 Mac 经用户授权后才可购买或租用，届时接入 Twinny 跨设备 Agent 调度。
 
 ## 上游同步与薄 Fork 治理（P0，长期强制）
 

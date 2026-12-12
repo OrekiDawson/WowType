@@ -86,8 +86,9 @@
 | XFCE X11（一个合适发行版） | X11 与传统桌面交互 |
 | Linux ARM64（一个代表环境） | ARM64 编译、安装与必要运行；不重复所有桌面 |
 | Windows 11 AMD64（当前 Host） | 原生 TSF、安装升级、设置与候选窗 |
-| macOS Intel / ARM64（GitHub Actions） | 按现有构建目标记录编译、自动化测试及打包 |
-| macOS 真实 Mac（Apple Silicon 正式验收） | InputMethodKit、安装与系统集成、设置及候选窗，未执行项记为 NOT RUN |
+| macOS GitHub Actions | 单列产物包含的架构与运行器实际执行测试、自检及安装的架构。不以双架构打包或 `lipo` 校验判定两端通过，未执行的架构标为 NOT RUN。 |
+| macOS ARM64 真实 Mac | 正式验收 InputMethodKit、安装与系统集成、设置及候选窗。未执行项记为 NOT RUN。 |
+| macOS Intel 真实 Mac | 影响现有 Intel 目标的改动按范围补验安装、InputMethodKit 与候选窗。缺少已授权的设备时记为 NOT RUN。 |
 
 上表是代表性验收池，不是每个 PR 的全量必跑矩阵。四个 P0 目标架构为 Windows AMD64、Linux AMD64、Linux ARM64、macOS ARM64。macOS Intel 等已有支持不自动撤销；不能把未具备相应环境的 GUI 验证标为通过。GNOME 42 与 45+ 扩展能力存在已知差异，按实际涉及的扩展功能做最小专项检查，不重复整套业务测试。 UOS V25 取代 deepin 的常规 DDE GUI 代表位置；相同行为不重复测试。银河麒麟 V11 与 openKylin、Ubuntu Kylin 不混同，不能互相冒充实测。官方产品资料：UOS V25 https://www.uniontech.com/news-info/2879.html；银河麒麟 V11 https://www.kylinos.cn/productPc/desktop/desktopMainV11/ 。实际桌面环境、显示协议、Fcitx5/其他输入框架、软件包格式与 ABI 以真实系统为准，不预设兼容。合法官方镜像或授权环境不可得时标 BLOCKED，不以其他发行版测试代替，也不无限阻塞无关 PR。
 
