@@ -8,7 +8,7 @@ GitHub 上 [`OrekiDawson/WowType` 的 `codex/goal-delivery-governance` 分支](h
 
 ## 2. 执行规则
 
-- 启动、恢复 Goal、上下文压缩后和每小时刷新时，按[权威规范读取](../AGENTS.md#权威规范读取)获取 GitHub 最新状态。核对本项目任务书的权威分支及最新有效提交，逐段完整读取本任务书、AGENTS.md，补读截断部分并加载适用专题。记录仓库、分支、文件路径、SHA、覆盖范围及时间。分别核对开发工作树与实际 PR 的 Kody 审查基线，优先级或执行方式变化时立即调整。
+- 启动、恢复 Goal、上下文压缩后和每小时刷新时，按[权威规范读取](../AGENTS.md#权威规范读取)获取 GitHub 最新状态。核对上述规范分支和 Fork 主干的最新有效提交及合并状态，从核实的固定 SHA 逐段完整读取本任务书、AGENTS.md，补读截断部分并加载适用专题。记录仓库、分支、文件路径、SHA、覆盖范围及时间；切换主干时补记合并与内容覆盖证据。分别核对开发工作树与实际 PR 的 Kody 审查基线，优先级或执行方式变化时立即调整。
 
 - 快速迭代，按改动最小必要验证，禁止过度审计及无意义重复测试。
 
@@ -63,9 +63,9 @@ GitHub 上 [`OrekiDawson/WowType` 的 `codex/goal-delivery-governance` 分支](h
 
 Twinny 原定交付期限已于 2026-12-11 超期。WowType 继续以实际产品任务验证 Twinny 启动恢复、会话重连和双机协作。保留两项目独立工作树、长期规则与已有累计计时。
 
-继承本项目任务、进度、工作树及有效成果。由现有双项目总控聊天统一协调开发、缺陷、审查与发行，沿用 WowType 自己的任务书、长期规则、Issue、PR、CI、Kody 和版本。Twinny 的局域网最小真实链路可用后，立即自主接续 WowType 的实际产品需求。通过 Twinny 自动发现设备、双端确认配对、持久授权及自动重连，由 Twinny 创建、查询、联络与调度已授权远程开发会话。WowType 常规开发及验收以 **KimiArena / GPT-6.2 Sol / xhigh** 运行，核对模型 ID 及实际请求，组合不可用时记录阻塞，禁止静默切换。DeepSeek 官方仅用于已授权的真实切换专项，按 [Twinny Provider 验收规范](https://github.com/OrekiDawson/Twinny/blob/main/docs/policies/供应商认证与安全规则.md#wowtype-真实开发验收)核对余额、会话连续性、异常恢复和远端状态，专项完成后切回常规组合。
+继承本项目任务、进度、工作树及有效成果。由现有双项目总控聊天统一协调开发、缺陷、审查与发行，沿用 WowType 自己的任务书、长期规则、Issue、PR、CI、Kody 和版本。Twinny 的局域网最小真实链路可用后，立即自主接续 WowType 的实际产品需求。通过 Twinny 自动发现设备、双端确认配对、持久授权及自动重连，由 Twinny 创建、查询、联络与调度已授权远程开发会话。WowType 常规开发及验收以 **KimiArena / GPT-6.2 Sol / xhigh** 运行，核对模型 ID 及实际请求，组合不可用时记录阻塞，禁止静默切换。DeepSeek 官方仅用于已授权的真实切换专项，按 [Twinny Provider 验收规范](https://github.com/OrekiDawson/Twinny/blob/codex/desktop-main-integration/docs/policies/供应商认证与安全规则.md#wowtype-真实开发验收)核对余额、会话连续性、异常恢复和远端状态，专项完成后切回常规组合。
 
-接入 Twinny 的飞书、微信、代理 P0 与 Telegram P1 真实验收时，使用已授权的 WowType 正式任务，核对原渠道派发、Twinny GUI 同步、指定模型、实际代理路径及原渠道结果通知。渠道分别使用独立会话、上下文、记忆与 Goal，逐项核对来源和回执，未授权按阻塞记录。使用独立工作树、配置域及会话，关联本项目仓库、任务、节点、会话、提交和审查。通过 [Twinny 的联络与恢复协议](https://github.com/OrekiDawson/Twinny/blob/main/docs/architecture/agent-link.md#双项目调度与恢复)管理创建、消息、插话、订阅和结果，重启后以各项目实际状态恢复。Windows 台式机与 Debian 13 KDE 笔记本同为 Twinny P0 节点，各用独立工作树，以 Git 协调成果。共享变更分别构建并实机验收，平台专属改动在目标设备验证。单端非阻塞缺陷进入相应项目待办，另一端独立推进。按系统、架构、资源和任务需求分配开发、构建、测试及实机验收。核验实际跨设备消息、同一轮次插话、状态、断线恢复、远程创建和结果回传。SSH、外部远控及手动启动远程 Agent 不计入 Twinny 局域网验收。阻塞性 Twinny 缺陷反馈到 Twinny，修复更新后恢复受影响任务；非阻塞项独立排期。有效成果继续按 WowType 同步、上游贡献、产品验收及发行规则交付。
+接入 Twinny 的飞书、微信、代理 P0 与 Telegram P1 真实验收时，使用已授权的 WowType 正式任务，核对原渠道派发、Twinny GUI 同步、指定模型、实际代理路径及原渠道结果通知。渠道分别使用独立会话、上下文、记忆与 Goal，逐项核对来源和回执，未授权按阻塞记录。使用独立工作树、配置域及会话，关联本项目仓库、任务、节点、会话、提交和审查。通过 [Twinny 的联络与恢复协议](https://github.com/OrekiDawson/Twinny/blob/codex/desktop-main-integration/docs/architecture/agent-link.md#双项目调度与恢复)管理创建、消息、插话、订阅和结果，重启后以各项目实际状态恢复。Windows 台式机与 Debian 13 KDE 笔记本同为 Twinny P0 节点，各用独立工作树，以 Git 协调成果。共享变更分别构建并实机验收，平台专属改动在目标设备验证。单端非阻塞缺陷进入相应项目待办，另一端独立推进。按系统、架构、资源和任务需求分配开发、构建、测试及实机验收。核验实际跨设备消息、同一轮次插话、状态、断线恢复、远程创建和结果回传。SSH、外部远控及手动启动远程 Agent 不计入 Twinny 局域网验收。阻塞性 Twinny 缺陷反馈到 Twinny，修复更新后恢复受影响任务；非阻塞项独立排期。有效成果继续按 WowType 同步、上游贡献、产品验收及发行规则交付。
 
 ## P0：上游同步与存量技术债收口
 
