@@ -1,6 +1,6 @@
 # WowType 跨平台全面接管完整任务书
 
-**2026-12-10 执行版。** 继承当前 WowType Goal、累计计时、工作树及有效成果。[Space 任务书](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)为权威入口。GitHub 执行副本见个人主干的[任务书](https://github.com/OrekiDawson/WowType/blob/main/docs/TASKBOOK.md)和 [AGENTS.md](https://github.com/OrekiDawson/WowType/blob/main/AGENTS.md)。合入前可查看[本次治理分支](https://github.com/OrekiDawson/WowType/tree/codex/goal-delivery-governance)的新增条款，确认合入后使用主干。Space 暂不可达时，按当前用户要求和经核实的 GitHub 执行副本继续。
+GitHub 上 [`OrekiDawson/WowType` 的 `codex/goal-delivery-governance` 分支](https://github.com/OrekiDawson/WowType/tree/codex/goal-delivery-governance)是当前规范来源。每次核对分支的最新有效提交与合并状态。只有确认远端 `main` 已包含最新全部有效规范，才切换至主干读取。[Space](https://chatgpt.com/space/page_74e8e6cfb790819191f782cec1b1260b)用于同步查看。继承当前 WowType Goal、累计计时、工作树及有效成果。
 
 ## 1. 项目与开发目标
 
@@ -8,7 +8,7 @@
 
 ## 2. 执行规则
 
-- [权威规范读取](../AGENTS.md#权威规范读取)适用于启动、恢复 Goal、上下文压缩后和每小时刷新。核对 GitHub 上本项目任务书的路径、分支及最新版本，逐段完整读取本任务书、AGENTS.md 并加载适用专题。记录路径、SHA、覆盖范围及时间，优先级或执行方式变化时立即按新要求调整。
+- 启动、恢复 Goal、上下文压缩后和每小时刷新时，按[权威规范读取](../AGENTS.md#权威规范读取)获取 GitHub 最新状态。核对本项目任务书的权威分支及最新有效提交，逐段完整读取本任务书、AGENTS.md，补读截断部分并加载适用专题。记录仓库、分支、文件路径、SHA、覆盖范围及时间。分别核对开发工作树与实际 PR 的 Kody 审查基线，优先级或执行方式变化时立即调整。
 
 - 快速迭代，按改动最小必要验证，禁止过度审计及无意义重复测试。
 
