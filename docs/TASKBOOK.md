@@ -59,6 +59,8 @@
 
 ### 通过 Twinny 接续正式开发
 
+Twinny 原定交付期限已于 2026-12-11 超期。WowType 继续以实际产品任务验证 Twinny 启动恢复、会话重连和双机协作。保留两项目独立工作树、长期规则与已有累计计时。
+
 继承本项目任务、进度、工作树及有效成果。由现有双项目总控聊天统一协调开发、缺陷、审查与发行，沿用 WowType 自己的任务书、长期规则、Issue、PR、CI、Kody 和版本。Twinny 的局域网最小真实链路可用后，立即自主接续 WowType 的实际产品需求。通过 Twinny 自动发现设备、双端确认配对、持久授权及自动重连，由 Twinny 创建、查询、联络与调度已授权远程开发会话。WowType 常规开发及验收以 **KimiArena / GPT-6.2 Sol / xhigh** 运行，核对模型 ID 及实际请求，组合不可用时记录阻塞，禁止静默切换。DeepSeek 官方仅用于已授权的真实切换专项，按 [Twinny Provider 验收规范](https://github.com/OrekiDawson/Twinny/blob/main/docs/policies/供应商认证与安全规则.md#wowtype-真实开发验收)核对余额、会话连续性、异常恢复和远端状态，专项完成后切回常规组合。
 
 接入 Twinny 的飞书、微信、Telegram 与代理 P0 真实验收时，使用已授权的 WowType 正式任务，核对原渠道派发、Twinny GUI 同步、指定模型、实际代理路径及原渠道结果通知。各渠道独立核对，未授权按阻塞记录。使用独立工作树、配置域及会话，关联本项目仓库、任务、节点、会话、提交和审查。通过 [Twinny 的联络与恢复协议](https://github.com/OrekiDawson/Twinny/blob/main/docs/architecture/agent-link.md#双项目调度与恢复)管理创建、消息、插话、订阅和结果，重启后以各项目实际状态恢复。Windows 台式机与 Debian 13 KDE 笔记本同为 Twinny P0 节点，各用独立工作树，以 Git 协调成果。共享变更分别构建并实机验收，平台专属改动在目标设备验证。单端非阻塞缺陷进入相应项目待办，另一端独立推进。按系统、架构、资源和任务需求分配开发、构建、测试及实机验收。核验实际跨设备消息、同一轮次插话、状态、断线恢复、远程创建和结果回传。SSH、外部远控及手动启动远程 Agent 不计入 Twinny 局域网验收。阻塞性 Twinny 缺陷反馈到 Twinny，修复更新后恢复受影响任务；非阻塞项独立排期。有效成果继续按 WowType 同步、上游贡献、产品验收及发行规则交付。
